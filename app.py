@@ -349,13 +349,12 @@ SCAMALYTICS_SCHEMA = {
         "google": [
             "is_google_general", "is_googlebot", "is_special_crawler",
             "is_user_triggered_fetcher", "is_google_cloud", "datasource_name",
-            "license_info", "last_updated_timestamp_utc",
+            "last_updated_timestamp_utc",
         ],
-        "amazon_aws": ["data", "datasource_name", "license_info", "last_updated_timestamp_utc"],
+        "amazon_aws": ["data", "datasource_name", "last_updated_timestamp_utc"],
         "apple_icloud_private_relay": [
             "data.ip_prefix", "data.country_code", "data.state_code", "data.city",
-            "data.postcode", "datasource_name", "license_info",
-            "last_updated_timestamp_utc",
+            "data.postcode", "datasource_name", "last_updated_timestamp_utc",
         ],
         "residential_proxy_DBI": [
             "is_resproxy", "score", "proxy_type", "is_datacenter",
@@ -394,10 +393,20 @@ def _get_path(root, dotted_path):
     return True, value
 
 
+def _contains_premium_placeholder(value):
+    if isinstance(value, str):
+        return value.startswith("PREMIUM FIELD")
+    if isinstance(value, dict):
+        return any(_contains_premium_placeholder(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_contains_premium_placeholder(item) for item in value)
+    return False
+
+
 def _value_status(present, value):
     if not present:
         return "missing_from_response"
-    if isinstance(value, str) and value.startswith("PREMIUM FIELD"):
+    if _contains_premium_placeholder(value):
         return "premium_locked"
     if value is None:
         return "null_returned"
@@ -607,12 +616,20 @@ def assess_report(report):
         (ip2lite, "ip_blacklisted", "IP2Proxy Lite blacklist"),
         (firehol, "ip_blacklisted_30", "FireHOL blacklist (30 jours)"),
         (firehol, "ip_blacklisted_1day", "FireHOL blacklist (1 jour)"),
-        (ipsum, "ip_blacklisted", "IPsum blacklist"),
         (spamhaus, "ip_blacklisted", "Spamhaus DROP"),
         (x4b, "is_blacklisted_spambot", "x4bnet spambot"),
     ):
         if source.get(field) is True:
             risk_signals.append(label)
+    ipsum_count = ipsum.get("num_blacklists")
+    if ipsum.get("ip_blacklisted") is True or (
+        isinstance(ipsum_count, (int, float)) and ipsum_count > 0
+    ):
+        risk_signals.append(
+            f"IPsum : signalement sur {int(ipsum_count)} listes"
+            if isinstance(ipsum_count, (int, float)) and ipsum_count > 0
+            else "IPsum blacklist"
+        )
 
     if report.get("is_datacenter") is True or x4b.get("is_datacenter") is True:
         network_signals.append("Datacenter/cloud détecté")
@@ -642,12 +659,19 @@ def assess_report(report):
     if x4b.get("is_bot_operamini") is True or x4b.get("is_bot_semrush") is True:
         network_signals.append("Signal de bot/crawler x4bnet")
 
-    for field in ("is_datacenter", "is_vpn", "is_icloud_private_relay", "blacklisted_external"):
+    for field in (
+        "is_datacenter", "is_vpn", "is_resproxy", "is_icloud_private_relay",
+        "is_amazon_aws", "is_google", "blacklisted_external",
+    ):
         if report.get(field) is None:
             unknown.append(f"{field} indisponible")
 
     if risk_signals:
         diagnostic = "À examiner"
+    elif network_signals:
+        diagnostic = "Indicateurs réseau détectés"
+    elif unknown:
+        diagnostic = "Données partielles"
     elif score is None:
         diagnostic = "Données insuffisantes"
     else:
@@ -742,6 +766,10 @@ def diagnose(config, api_credentials=None):
         diagnostic = "Connexion proxy réussie, consultation Scamalytics échouée"
     elif len(scamalytics_results) < len(unique_ips):
         diagnostic = "Données Scamalytics incomplètes"
+    elif network_signals:
+        diagnostic = "Indicateurs réseau détectés"
+    elif unknown_fields:
+        diagnostic = "Données partielles"
     else:
         diagnostic = "Aucun signal de risque majeur identifié dans les données reçues"
 
