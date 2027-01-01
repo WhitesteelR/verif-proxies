@@ -122,6 +122,34 @@ class RawScamalyticsTests(unittest.TestCase):
 
     @patch("app.api_raw_response")
     @patch("app.get_exit_ip")
+    @patch("app.api_raw_response")
+    @patch("app.get_exit_ip")
+    def test_404_retries_other_official_node_and_preserves_raw_body(self, mock_exit, mock_api):
+        mock_exit.return_value = ("198.51.100.10", 43.2)
+        mock_api.side_effect = [
+            {"http_status": 404, "content_type": "text/html", "raw_body": "<html>Not Found</html>"},
+            {"http_status": 200, "content_type": "application/json", "raw_body": '{"scamalytics":{"status":"ok"}}'},
+        ]
+
+        result = app.diagnose(
+            {
+                "line": "user:proxy-secret@proxy.example.com:8080",
+                "protocol": "http",
+                "test_mode": True,
+            },
+            api_credentials={"username": "my-account", "api_key": "secret-api-key", "node": "api12"},
+        )
+
+        self.assertEqual(mock_api.call_count, 2)
+        self.assertIn("api12.scamalytics.com/v3/my-account", mock_api.call_args_list[0].args[0])
+        self.assertIn("api11.scamalytics.com/v3/my-account", mock_api.call_args_list[1].args[0])
+        self.assertEqual(result["scamalytics_node_used"], "api11")
+        self.assertEqual(result["scamalytics_node_attempts"], [
+            {"node": "api12", "http_status": 404},
+            {"node": "api11", "http_status": 200},
+        ])
+        self.assertEqual(result["scamalytics_raw_body"], '{"scamalytics":{"status":"ok"}}')
+
     def test_live_mode_does_not_add_test_parameter(self, mock_exit, mock_api):
         mock_exit.return_value = ("198.51.100.10", 43.2)
         mock_api.return_value = {
