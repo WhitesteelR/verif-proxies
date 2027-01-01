@@ -1,0 +1,241 @@
+import csv
+import io
+import unittest
+from unittest.mock import patch
+
+import app
+
+
+def essential_response(ip="35.206.88.200"):
+    return {
+        "scamalytics": {
+            "status": "ok",
+            "mode": "test",
+            "ip": ip,
+            "scamalytics_score": 8,
+            "scamalytics_risk": "low",
+            "scamalytics_url": "https://scamalytics.com/ip/" + ip,
+            "scamalytics_isp": "PREMIUM FIELD - upgrade to view",
+            "scamalytics_org": "PREMIUM FIELD - upgrade to view",
+            "scamalytics_isp_score": 12,
+            "scamalytics_isp_risk": "low",
+            "scamalytics_proxy": {
+                "is_datacenter": False,
+                "is_vpn": False,
+                "is_apple_icloud_private_relay": False,
+                "is_amazon_aws": False,
+                "is_google": True,
+                "is_resproxy": None,
+            },
+            "is_blacklisted_external": False,
+            "credits": {"used": 3, "remaining": 4997, "note": "approximate"},
+            "exec": "12.34 ms",
+        },
+        "external_datasources": {
+            "dbip": {
+                "isp_name": "PREMIUM FIELD - upgrade to view",
+                "org_name": "PREMIUM FIELD - upgrade to view",
+                "connection_type": "PREMIUM FIELD - upgrade to view",
+                "history_monthly": {"05-2026": {"isp_name": "PREMIUM FIELD - upgrade to view"}},
+                "datasource_name": "db-ip.com",
+            },
+            "ip2proxy": {"proxy_type": "PREMIUM FIELD - upgrade to view"},
+            "ip2proxy_lite": {
+                "asn": "43515",
+                "as_name": "Example ASN",
+                "proxy_type": "PUB",
+                "proxy_last_seen": "1",
+                "usage_type": "DCH",
+                "ip_blacklisted": False,
+                "ip_blacklist_type": "",
+                "ip_provider": "",
+                "ip_country_code": "US",
+                "ip_country_name": "United States",
+                "ip_city": "Council Bluffs",
+                "datasource_name": "ip2proxy-lite",
+                "last_updated_timestamp_utc": "2026-06-01 00:00:00",
+            },
+            "maxmind_geolite2": {
+                "asn": "15169",
+                "as_name": "Google LLC",
+                "ip_country_code": "US",
+                "ip_country_name": "United States",
+                "ip_city": "Council Bluffs",
+                "ip_geolocation": "41.2591,-95.8517",
+                "ip_time_zone": "America/Chicago",
+                "ip_location_accuracy_km": "20",
+            },
+            "ipinfo": {
+                "asn": "AS43515",
+                "ip_range_from": "35.206.32.0",
+                "ip_range_to": "35.206.127.255",
+                "ip_country_code": "US",
+                "ip_continent_name": "North America",
+            },
+            "firehol": {
+                "ip_blacklisted_30": False,
+                "ip_blacklisted_1day": False,
+                "is_proxy": True,
+            },
+            "ipsum": {"ip_blacklisted": False, "num_blacklists": 0},
+            "spamhaus_drop": {"ip_blacklisted": False},
+            "x4bnet": {
+                "is_vpn": False,
+                "is_datacenter": True,
+                "is_tor": False,
+                "is_blacklisted_spambot": False,
+                "is_bot_operamini": False,
+                "is_bot_semrush": False,
+            },
+            "google": {
+                "is_google_general": True,
+                "is_googlebot": False,
+                "is_special_crawler": False,
+                "is_user_triggered_fetcher": False,
+                "is_google_cloud": True,
+            },
+            "amazon_aws": {"data": []},
+            "apple_icloud_private_relay": {
+                "data": {"ip_prefix": "", "country_code": "", "state_code": "", "city": "", "postcode": ""}
+            },
+            "residential_proxy_DBI": {
+                "is_resproxy": None,
+                "score": "PREMIUM FIELD - upgrade to view",
+                "proxy_type": "PREMIUM FIELD - upgrade to view",
+                "is_datacenter": None,
+                "last_proxy_provider": "PREMIUM FIELD - upgrade to view",
+                "first_seen_at": "PREMIUM FIELD - upgrade to view",
+                "last_seen_at": "PREMIUM FIELD - upgrade to view",
+                "num_days_seen": "PREMIUM FIELD - upgrade to view",
+            },
+        },
+    }
+
+
+class ProxyParserTests(unittest.TestCase):
+    def test_user_password_at_host_port(self):
+        self.assertEqual(
+            app.parse_proxy("user;zone=eu:secret@proxy.example.com:8080"),
+            ("proxy.example.com", 8080, "user;zone=eu", "secret"),
+        )
+
+    def test_host_port_user_password(self):
+        self.assertEqual(
+            app.parse_proxy("proxy.example.com:8080:user:secret"),
+            ("proxy.example.com", 8080, "user", "secret"),
+        )
+
+    def test_host_port_at_user_password(self):
+        self.assertEqual(
+            app.parse_proxy("proxy.example.com:8080@user:secret"),
+            ("proxy.example.com", 8080, "user", "secret"),
+        )
+
+    def test_default_port(self):
+        self.assertEqual(
+            app.parse_proxy("user:secret@proxy.example.com", "3128"),
+            ("proxy.example.com", 3128, "user", "secret"),
+        )
+
+    def test_bracketed_ipv6_host(self):
+        self.assertEqual(
+            app.parse_proxy("user:secret@[2001:db8::1]:8080"),
+            ("2001:db8::1", 8080, "user", "secret"),
+        )
+
+    def test_rejects_bad_port(self):
+        with self.assertRaises(ValueError):
+            app.parse_proxy("user:secret@proxy.example.com:99999")
+
+
+class ScamalyticsMappingTests(unittest.TestCase):
+    def test_documented_essential_response_fields(self):
+        source = essential_response()
+        result = app.normalize_scamalytics_response("35.206.88.200", source)
+
+        self.assertEqual(result["score"], 8)
+        self.assertEqual(result["risque"], "low")
+        self.assertEqual(result["isp_score"], 12)
+        self.assertIsNone(result["isp"])
+        self.assertIsNone(result["sources"]["dbip"]["isp_name"])
+        self.assertIsNone(result["sources"]["ip2proxy"]["proxy_type"])
+        self.assertEqual(result["country"], "United States")
+        self.assertEqual(result["sources"]["ipinfo"]["ip_range_from"], "35.206.32.0")
+        # La réponse originale conserve les placeholders et toutes les métadonnées.
+        self.assertEqual(
+            result["raw_response"]["external_datasources"]["dbip"]["isp_name"],
+            "PREMIUM FIELD - upgrade to view",
+        )
+        self.assertEqual(result["raw_response"]["external_datasources"]["firehol"]["is_proxy"], True)
+
+    def test_blacklist_flags_are_risk_signals(self):
+        result = app.normalize_scamalytics_response("35.206.88.200", essential_response())
+        result["sources"]["ip2proxy_lite"]["ip_blacklisted"] = True
+        assessment = app.assess_report(result)
+        self.assertEqual(assessment["diagnostic"], "À examiner")
+        self.assertIn("IP2Proxy Lite blacklist", assessment["risk_signals"])
+
+    def test_infrastructure_classification_is_not_a_blacklist(self):
+        result = app.normalize_scamalytics_response("35.206.88.200", essential_response())
+        assessment = app.assess_report(result)
+        self.assertEqual(assessment["risk_signals"], [])
+        self.assertIn("Datacenter/cloud détecté", assessment["network_signals"])
+        self.assertIn("Infrastructure Google/Google Cloud", assessment["network_signals"])
+        self.assertNotEqual(assessment["diagnostic"], "À examiner")
+
+    def test_score_bands_follow_documented_thresholds(self):
+        for score, expected in ((19, "low"), (20, "medium"), (59, "medium"), (60, "high"), (90, "very high"), (100, "very high")):
+            item = {"score": score, "risque": None, "sources": {}}
+            self.assertEqual(app.assess_report(item)["risk_band"], expected)
+
+    def test_api_error_status_is_rejected(self):
+        with self.assertRaises(app.UpstreamError):
+            app.normalize_scamalytics_response(
+                "8.8.8.8", {"scamalytics": {"status": "error", "error": "bad key"}}
+            )
+
+
+class DiagnosticFlowTests(unittest.TestCase):
+    @patch("app.api_json")
+    @patch("app.get_exit_ip")
+    def test_checks_each_distinct_exit_ip_and_sets_test_parameter(self, mock_exit, mock_api):
+        mock_exit.side_effect = [
+            ("198.51.100.10", 50.0),
+            ("198.51.100.11", 55.0),
+            ("198.51.100.10", 51.0),
+        ]
+        mock_api.side_effect = [
+            essential_response("198.51.100.10"),
+            essential_response("198.51.100.11"),
+        ]
+        result = app.diagnose({
+            "line": "user:secret@proxy.example.com:8080",
+            "protocol": "http",
+            "attempts": 3,
+            "scamalytics_username": "test-user",
+            "scamalytics_key": "test-key",
+            "node": "api12",
+            "test_mode": True,
+        })
+        self.assertEqual(result["exit_ips_observed"], ["198.51.100.10", "198.51.100.11"])
+        self.assertEqual(result["scamalytics_lookups"], 2)
+        self.assertIn("test=1", mock_api.call_args_list[0].args[0])
+        self.assertNotIn("secret", json_text(result))
+        self.assertEqual(result["connection_attempts"], 3)
+
+
+class ExportTests(unittest.TestCase):
+    def test_csv_quotes_nested_objects(self):
+        csv_text = app.export_csv([{"ip": "198.51.100.1", "sources": {"x": "y"}}])
+        rows = list(csv.DictReader(io.StringIO(csv_text)))
+        self.assertEqual(rows[0]["ip"], "198.51.100.1")
+        self.assertEqual(rows[0]["sources"], '{"x": "y"}')
+
+
+def json_text(value):
+    import json
+    return json.dumps(value, ensure_ascii=False)
+
+
+if __name__ == "__main__":
+    unittest.main()
