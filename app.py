@@ -265,12 +265,12 @@ def api_raw_response(url):
         with urllib.request.urlopen(request, timeout=30) as response:
             status = response.status
             headers = response.headers
-            payload = response.read(2_000_000)
+            payload = response.read()
     except urllib.error.HTTPError as exc:
         # Keep the upstream error payload too: the user asked for the raw response.
         status = exc.code
         headers = exc.headers
-        payload = exc.read(2_000_000)
+        payload = exc.read()
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
         raise UpstreamError(f"Connexion Scamalytics impossible : {exc}") from exc
 
