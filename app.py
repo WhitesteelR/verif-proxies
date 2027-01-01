@@ -10,24 +10,67 @@ import os
 import re
 import socket
 import struct
+import threading
+import secrets
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "10000"))
 APP_PASSWORD = os.getenv("APP_PASSWORD", "")
-SCAMALYTICS_USERNAME = os.getenv("SCAMALYTICS_USERNAME", "").strip()
-SCAMALYTICS_API_KEY = os.getenv("SCAMALYTICS_API_KEY", "").strip()
 SCAMALYTICS_NODE = os.getenv("SCAMALYTICS_NODE", "api12").strip()
 ECHO_HOST = "api.ipify.org"
 MAX_REQUEST_BYTES = 100_000
+SESSION_TTL_SECONDS = 8 * 60 * 60
+_SCAMALYTICS_SESSIONS = {}
+_SCAMALYTICS_SESSIONS_LOCK = threading.Lock()
 
 
 class UpstreamError(RuntimeError):
     """Erreur provenant du service Scamalytics."""
+
+
+def create_scamalytics_session(username, api_key, node):
+    """Store API credentials in process memory and return an unguessable session token."""
+    now = time.time()
+    token = secrets.token_urlsafe(32)
+    with _SCAMALYTICS_SESSIONS_LOCK:
+        expired = [key for key, value in _SCAMALYTICS_SESSIONS.items() if value["expires_at"] <= now]
+        for key in expired:
+            _SCAMALYTICS_SESSIONS.pop(key, None)
+        _SCAMALYTICS_SESSIONS[token] = {
+            "username": username,
+            "api_key": api_key,
+            "node": node,
+            "expires_at": now + SESSION_TTL_SECONDS,
+        }
+    return token
+
+
+def get_scamalytics_session(cookie_header):
+    """Resolve the HttpOnly session cookie to credentials held only in server memory."""
+    cookie = SimpleCookie()
+    try:
+        cookie.load(cookie_header or "")
+        morsel = cookie.get("scamalytics_session")
+        token = morsel.value if morsel else ""
+    except Exception:
+        token = ""
+    if not token:
+        return None
+    now = time.time()
+    with _SCAMALYTICS_SESSIONS_LOCK:
+        session = _SCAMALYTICS_SESSIONS.get(token)
+        if not session:
+            return None
+        if session["expires_at"] <= now:
+            _SCAMALYTICS_SESSIONS.pop(token, None)
+            return None
+        return dict(session)
 
 
 def parse_proxy(line, default_port=""):
@@ -417,7 +460,7 @@ def assess_report(report):
     }
 
 
-def diagnose(config):
+def diagnose(config, api_credentials=None):
     host, port, username, password = parse_proxy(
         config.get("line", ""), config.get("default_port", "")
     )
@@ -447,16 +490,17 @@ def diagnose(config):
     unique_ips = list(dict.fromkeys(item["ip"] for item in attempts))
     scamalytics_results = []
     api_errors = []
-    # Les identifiants sont lus exclusivement dans l'environnement serveur.
-    # Ils ne sont jamais envoyés par le navigateur dans /check.
-    api_username = SCAMALYTICS_USERNAME
-    api_key = SCAMALYTICS_API_KEY
+    # Credentials are resolved from a short-lived HttpOnly session cookie,
+    # never from browser storage or persistent Render/GitHub configuration.
+    api_credentials = api_credentials or {}
+    api_username = (api_credentials.get("username") or "").strip()
+    api_key = (api_credentials.get("api_key") or "").strip()
     if not api_username or not api_key:
-        raise ValueError("Configure SCAMALYTICS_USERNAME et SCAMALYTICS_API_KEY dans les variables d'environnement du serveur.")
+        raise ValueError("Configure d'abord ton username et ta clé API Scamalytics dans la fenêtre d'ouverture.")
 
-    node = SCAMALYTICS_NODE
+    node = (api_credentials.get("node") or SCAMALYTICS_NODE).strip()
     if node not in ("api11", "api12"):
-        raise ValueError("SCAMALYTICS_NODE doit être api11 ou api12.")
+        raise ValueError("Nœud Scamalytics invalide : choisis api12 ou api11.")
     test_mode = bool(config.get("test_mode"))
 
     # Chaque adresse distincte observée est vérifiée. Chaque lookup live réussi
@@ -560,18 +604,40 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:520px;
 details{margin-top:10px}summary{cursor:pointer;color:#e5b35d}
 .note{border-left:3px solid var(--accent);padding:8px 12px;background:#181c22;color:#c5cdd7;margin:12px 0}
 @media(max-width:600px){body{padding:12px}.panel{padding:12px}h1{font-size:21px}}
+.credential-overlay{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(5,8,12,.88);backdrop-filter:blur(5px)}
+.credential-overlay[hidden]{display:none}
+.credential-card{width:min(100%,520px);background:#20252d;border:1px solid #596575;border-radius:14px;padding:24px;box-shadow:0 20px 70px rgba(0,0,0,.55)}
+.credential-card h2{font-size:21px;margin:0 0 8px}
+.credential-card p{color:#b9c3cf;line-height:1.45}
+.credential-card label{margin-top:14px}
+.credential-card button{width:100%;margin-top:18px}
+.credential-status{min-height:22px;color:#ffb6a9!important;font-size:13px}
 </style>
 </head>
 <body>
+<div class="credential-overlay" id="credentialGate" role="dialog" aria-modal="true" aria-labelledby="credentialTitle">
+ <div class="credential-card">
+  <h2 id="credentialTitle">Configuration Scamalytics obligatoire</h2>
+  <p>Avant d'utiliser le diagnostic, renseigne ton username et ta clé API Scamalytics. Ils seront transmis au serveur via HTTPS puis gardés uniquement en mémoire pendant 8 heures (ou jusqu'au redémarrage du service).</p>
+  <form id="credentialForm" autocomplete="off">
+   <label>Username Scamalytics<input id="scamUsername" name="username" autocomplete="off" required maxlength="200" spellcheck="false"></label>
+   <label>Clé API Scamalytics<input id="scamApiKey" name="api_key" type="password" autocomplete="new-password" required maxlength="500"></label>
+   <label>Nœud associé à ton compte<select id="scamNode" name="node"><option value="api12">Europe — api12</option><option value="api11">États-Unis — api11</option></select></label>
+   <p class="muted">La clé n'est pas enregistrée dans le navigateur, GitHub ou les variables Render. Cette fenêtre réapparaît à chaque ouverture du site.</p>
+   <button id="saveCredentials" type="submit">Valider et ouvrir le diagnostic</button>
+   <p class="credential-status" id="credentialStatus" role="status"></p>
+  </form>
+ </div>
+</div>
 <h1>Diagnostic de proxies</h1>
 <p class="muted">Vérification de connectivité, IP de sortie et enrichissement Scamalytics IP Fraud Risk API v3. Aucun service d'IA externe.</p>
 <div class="panel">
-<h2>Configuration Scamalytics</h2>
+<h2>Mode de consultation Scamalytics</h2>
 <div class="grid">
 <label>Mode API<select id="testmode"><option value="test">Test — sans crédit, quota limité</option><option value="live">Live — consomme des crédits</option></select></label>
-<div class="note">Le username, la clé API et le nœud Scamalytics sont configurés côté serveur. La clé ne transite jamais par le navigateur. Le nœud doit correspondre à celui associé au compte Scamalytics.</div>
+<div class="note">Le username, la clé et le nœud sont demandés dans la fenêtre qui s'ouvre à chaque visite. Ils sont conservés uniquement en mémoire côté serveur pendant 8 heures.</div>
 </div>
-<p class="muted">Variables serveur requises : SCAMALYTICS_USERNAME, SCAMALYTICS_API_KEY et SCAMALYTICS_NODE (api12 pour l'Europe ou api11 pour les États-Unis). Le mode test est soumis aux limites de fair use de Scamalytics.</p>
+<p class="muted">Le mode Test utilise le paramètre test=1 et reste soumis au quota de fair use de Scamalytics.</p>
 </div>
 <div class="panel">
 <h2>Proxies à tester</h2>
@@ -603,6 +669,34 @@ details{margin-top:10px}summary{cursor:pointer;color:#e5b35d}
 "use strict";
 const $=id=>document.getElementById(id);
 let reports=[];
+$("credentialForm").addEventListener("submit",async event=>{
+ event.preventDefault();
+ const username=$("scamUsername").value.trim();
+ const apiKey=$("scamApiKey").value.trim();
+ const node=$("scamNode").value;
+ if(!username||!apiKey){$("credentialStatus").textContent="Renseigne les deux champs Scamalytics.";return;}
+ const submit=$("saveCredentials");
+ submit.disabled=true;
+ $("credentialStatus").textContent="Configuration en cours…";
+ try{
+  const response=await fetch("/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username,api_key:apiKey,node})});
+  const body=await response.json();
+  if(!response.ok||body.error)throw new Error(body.error||("Erreur HTTP "+response.status));
+  $("scamUsername").value="";
+  $("scamApiKey").value="";
+  $("credentialGate").hidden=true;
+  $("credentialStatus").textContent="";
+ }catch(error){
+  $("credentialStatus").textContent=error.message;
+ }finally{
+  submit.disabled=false;
+ }
+});
+function showCredentialGate(message){
+ $("credentialGate").hidden=false;
+ $("credentialStatus").textContent=message||"";
+ $("scamUsername").focus();
+}
 function download(name,data,type){
  const blob=new Blob([data],{type});
  const url=URL.createObjectURL(blob);
@@ -646,6 +740,7 @@ $("run").onclick=async()=>{
     attempts:Number($("attempts").value),test_mode:$("testmode").value==="test"
    })});
    const body=await response.json();
+   if(response.status===401&&body.error==="Session Scamalytics absente ou expirée. Renseigne à nouveau tes identifiants."){showCredentialGate(body.error);throw new Error(body.error);}
    if(!response.ok||body.error)throw new Error(body.error||("Erreur HTTP "+response.status));
    const report=body.report;reports.push({number:i+1,...report});
    lookups+=report.scamalytics_lookups||0;
@@ -678,13 +773,15 @@ $("txt").onclick=()=>download("proxy-diagnostics.txt",reports.map(row=>
 
 
 class Handler(BaseHTTPRequestHandler):
-    def send_body(self, body, content_type="application/json; charset=utf-8", status=200):
+    def send_body(self, body, content_type="application/json; charset=utf-8", status=200, extra_headers=None):
         raw = body.encode("utf-8") if isinstance(body, str) else json.dumps(body, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(raw)
 
@@ -728,8 +825,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.authorized():
             return
-        if self.path != "/check":
+
+        request_path = urllib.parse.urlsplit(self.path).path.rstrip("/") or "/"
+        if request_path not in ("/configure", "/check"):
             return self.send_body({"error": "Not found"}, status=404)
+
         origin = self.headers.get("Origin")
         if origin:
             host_header = self.headers.get("Host", "")
@@ -737,12 +837,43 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_body({"error": "Origine de requête refusée"}, status=403)
         if self.headers.get("Content-Type", "").split(";", 1)[0].strip().lower() != "application/json":
             return self.send_body({"error": "Content-Type doit être application/json"}, status=415)
+
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 < length <= MAX_REQUEST_BYTES:
                 raise ValueError("Taille de requête invalide")
-            config = json.loads(self.rfile.read(length))
-            report = diagnose(config)
+            payload = json.loads(self.rfile.read(length))
+            if not isinstance(payload, dict):
+                raise ValueError("Le corps JSON doit être un objet.")
+
+            if request_path == "/configure":
+                username = (payload.get("username") or "").strip()
+                api_key = (payload.get("api_key") or "").strip()
+                node = (payload.get("node") or "").strip()
+                if not username or not api_key:
+                    raise ValueError("Username et clé API Scamalytics obligatoires.")
+                if len(username) > 200 or len(api_key) > 500:
+                    raise ValueError("Identifiants Scamalytics trop longs.")
+                if node not in ("api11", "api12"):
+                    raise ValueError("Choisis le nœud API associé à ton compte : api12 ou api11.")
+                token = create_scamalytics_session(username, api_key, node)
+                cookie = (
+                    f"scamalytics_session={token}; Max-Age={SESSION_TTL_SECONDS}; "
+                    "Path=/; HttpOnly; Secure; SameSite=Strict"
+                )
+                return self.send_body(
+                    {"configured": True, "expires_in_seconds": SESSION_TTL_SECONDS},
+                    status=200,
+                    extra_headers={"Set-Cookie": cookie},
+                )
+
+            credentials = get_scamalytics_session(self.headers.get("Cookie", ""))
+            if not credentials:
+                return self.send_body(
+                    {"error": "Session Scamalytics absente ou expirée. Renseigne à nouveau tes identifiants."},
+                    status=401,
+                )
+            report = diagnose(payload, api_credentials=credentials)
             self.send_body({"report": report})
         except UpstreamError as exc:
             self.send_body({"error": str(exc)}, status=502)
