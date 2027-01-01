@@ -704,10 +704,12 @@ class Handler(BaseHTTPRequestHandler):
         return False
 
     def do_GET(self):
-        if not self.authorized():
-            return
+        # Render health checks do not send Basic Auth credentials.
+        # Keep this minimal liveness endpoint public so deploys can pass health checks.
         if self.path == "/health":
             return self.send_body({"status": "ok"})
+        if not self.authorized():
+            return
         if self.path != "/":
             return self.send_body({"error": "Not found"}, status=404)
         self.send_body(PAGE, "text/html; charset=utf-8")
