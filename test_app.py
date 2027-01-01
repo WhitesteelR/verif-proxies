@@ -210,8 +210,6 @@ class ScamalyticsMappingTests(unittest.TestCase):
 
 
 class DiagnosticFlowTests(unittest.TestCase):
-    @patch("app.SCAMALYTICS_USERNAME", "test-user")
-    @patch("app.SCAMALYTICS_API_KEY", "test-key")
     @patch("app.api_json")
     @patch("app.get_exit_ip")
     def test_checks_each_distinct_exit_ip_and_sets_test_parameter(self, mock_exit, mock_api):
@@ -229,7 +227,7 @@ class DiagnosticFlowTests(unittest.TestCase):
             "protocol": "http",
             "attempts": 3,
             "test_mode": True,
-        })
+        }, api_credentials={"username": "test-user", "api_key": "test-key", "node": "api12"})
         self.assertEqual(result["exit_ips_observed"], ["198.51.100.10", "198.51.100.11"])
         self.assertEqual(result["scamalytics_lookups"], 2)
         self.assertIn("test=1", mock_api.call_args_list[0].args[0])
@@ -275,6 +273,64 @@ class HTTPHandlerTests(unittest.TestCase):
                 with urllib.request.urlopen(alternate_entry, timeout=3) as response:
                     self.assertEqual(response.status, 200)
                     self.assertIn(b"Diagnostic de proxies", response.read())
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+
+
+    def test_credentials_are_stored_in_server_session_and_cookie_is_opaque(self):
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+        from unittest.mock import patch
+
+        with patch("app.APP_PASSWORD", "test-password"), patch(
+            "app.diagnose", return_value={"diagnostic": "test"}
+        ) as mock_diagnose:
+            server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            auth = "Basic " + base64.b64encode(b"admin:test-password").decode("ascii")
+
+            def post(path, payload, cookie=None):
+                headers = {"Authorization": auth, "Content-Type": "application/json"}
+                if cookie:
+                    headers["Cookie"] = cookie
+                request = urllib.request.Request(
+                    base + path,
+                    data=json.dumps(payload).encode("utf-8"),
+                    headers=headers,
+                    method="POST",
+                )
+                return urllib.request.urlopen(request, timeout=3)
+
+            try:
+                with self.assertRaises(urllib.error.HTTPError) as missing_session:
+                    post("/check", {"line": "user:pass@proxy.example:8080"})
+                self.assertEqual(missing_session.exception.code, 401)
+
+                with post("/configure", {
+                    "username": "my-scamalytics-user",
+                    "api_key": "do-not-store-this-key",
+                    "node": "api12",
+                }) as response:
+                    self.assertEqual(response.status, 200)
+                    cookie_header = response.headers.get("Set-Cookie", "")
+                    self.assertIn("HttpOnly", cookie_header)
+                    self.assertIn("Secure", cookie_header)
+                    self.assertNotIn("do-not-store-this-key", cookie_header)
+                    cookie_value = cookie_header.split(";", 1)[0]
+
+                with post("/check", {"line": "user:pass@proxy.example:8080"}, cookie_value) as response:
+                    self.assertEqual(json.loads(response.read()), {"report": {"diagnostic": "test"}})
+
+                credentials = mock_diagnose.call_args.kwargs["api_credentials"]
+                self.assertEqual(credentials["username"], "my-scamalytics-user")
+                self.assertEqual(credentials["api_key"], "do-not-store-this-key")
+                self.assertEqual(credentials["node"], "api12")
             finally:
                 server.shutdown()
                 server.server_close()
