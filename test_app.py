@@ -162,7 +162,7 @@ class ScamalyticsMappingTests(unittest.TestCase):
         self.assertEqual(result["score"], 8)
         self.assertEqual(result["risque"], "low")
         self.assertEqual(result["isp_score"], 12)
-        self.assertIsNone(result["isp"])
+        self.assertEqual(result["isp"], "PREMIUM FIELD - upgrade to view")
         self.assertEqual(result["sources"]["dbip"]["isp_name"], "PREMIUM FIELD - upgrade to view")
         self.assertEqual(result["sources"]["ip2proxy"]["proxy_type"], "PREMIUM FIELD - upgrade to view")
         self.assertEqual(result["country"], "United States")
