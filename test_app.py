@@ -181,6 +181,10 @@ class ScamalyticsMappingTests(unittest.TestCase):
         expected_sources = set(app.SCAMALYTICS_SCHEMA["external_datasources"])
         self.assertEqual(set(result["field_inventory"]["external_datasources"]), expected_sources)
         self.assertEqual(len(expected_sources), 13)
+        self.assertNotIn("license_info", app.SCAMALYTICS_SCHEMA["external_datasources"]["google"])
+        self.assertNotIn("license_info", app.SCAMALYTICS_SCHEMA["external_datasources"]["amazon_aws"])
+        self.assertNotIn("license_info", app.SCAMALYTICS_SCHEMA["external_datasources"]["apple_icloud_private_relay"])
+        self.assertNotIn("datasource_name", app.SCAMALYTICS_SCHEMA["external_datasources"]["residential_proxy_DBI"])
         self.assertEqual(
             result["field_inventory"]["scamalytics"]["scamalytics_proxy.is_resproxy"]["tier"],
             "Documentation contradictoire",
@@ -188,6 +192,7 @@ class ScamalyticsMappingTests(unittest.TestCase):
 
         inventory = result["field_inventory"]["external_datasources"]
         self.assertEqual(inventory["dbip"]["isp_name"]["status"], "premium_locked")
+        self.assertEqual(inventory["dbip"]["history_monthly"]["status"], "premium_locked")
         self.assertEqual(inventory["ip2proxy"]["proxy_type"]["status"], "premium_locked")
         self.assertEqual(inventory["ip2proxy_lite"]["ip_blacklisted"]["status"], "returned_false")
         self.assertEqual(inventory["firehol"]["is_proxy"]["status"], "returned_true")
@@ -222,7 +227,30 @@ class ScamalyticsMappingTests(unittest.TestCase):
         self.assertEqual(assessment["risk_signals"], [])
         self.assertIn("Datacenter/cloud détecté", assessment["network_signals"])
         self.assertIn("Infrastructure Google/Google Cloud", assessment["network_signals"])
-        self.assertNotEqual(assessment["diagnostic"], "À examiner")
+        self.assertEqual(assessment["diagnostic"], "Indicateurs réseau détectés")
+
+    def test_partial_classification_is_not_reported_as_clean(self):
+        source = essential_response()
+        scam_proxy = source["scamalytics"]["scamalytics_proxy"]
+        for field in ("is_datacenter", "is_vpn", "is_apple_icloud_private_relay", "is_amazon_aws", "is_google"):
+            scam_proxy[field] = False
+        scam_proxy["is_resproxy"] = None
+        source["external_datasources"]["ip2proxy_lite"]["proxy_type"] = "0"
+        source["external_datasources"]["firehol"]["is_proxy"] = False
+        source["external_datasources"]["x4bnet"]["is_datacenter"] = False
+        source["external_datasources"]["google"]["is_google_cloud"] = False
+        result = app.normalize_scamalytics_response("35.206.88.200", source)
+        assessment = app.assess_report(result)
+        self.assertEqual(assessment["network_signals"], [])
+        self.assertIn("is_resproxy indisponible", assessment["unknown_fields"])
+        self.assertEqual(assessment["diagnostic"], "Données partielles")
+
+    def test_ipsum_positive_list_count_is_a_risk_signal(self):
+        result = app.normalize_scamalytics_response("35.206.88.200", essential_response())
+        result["sources"]["ipsum"]["ip_blacklisted"] = False
+        result["sources"]["ipsum"]["num_blacklists"] = 3
+        assessment = app.assess_report(result)
+        self.assertIn("IPsum : signalement sur 3 listes", assessment["risk_signals"])
 
     def test_score_bands_follow_documented_thresholds(self):
         for score, expected in ((19, "low"), (20, "medium"), (59, "medium"), (60, "high"), (90, "very high"), (100, "very high")):
