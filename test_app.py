@@ -191,6 +191,9 @@ class ScamalyticsMappingTests(unittest.TestCase):
         )
 
         inventory = result["field_inventory"]["external_datasources"]
+        self.assertEqual(inventory["dbip"]["datasource_name"]["tier"], "Essential")
+        self.assertEqual(inventory["dbip"]["license_info"]["tier"], "Essential")
+        self.assertEqual(inventory["dbip"]["isp_name"]["tier"], "Premium")
         self.assertEqual(inventory["dbip"]["isp_name"]["status"], "premium_locked")
         self.assertEqual(inventory["dbip"]["history_monthly"]["status"], "premium_locked")
         self.assertEqual(inventory["ip2proxy"]["proxy_type"]["status"], "premium_locked")
