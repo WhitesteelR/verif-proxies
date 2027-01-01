@@ -286,6 +286,197 @@ def api_json(url):
     return parsed
 
 
+
+# Schema published by Scamalytics IP Fraud Risk API v3.2.
+# The API returns this same response shape on Essential and Premium; Premium
+# fields are either populated or marked with the documented placeholder.
+SCAMALYTICS_SCHEMA = {
+    "scamalytics": [
+        "status", "mode", "ip", "scamalytics_score", "scamalytics_risk",
+        "scamalytics_url", "scamalytics_isp", "scamalytics_org",
+        "scamalytics_isp_score", "scamalytics_isp_risk",
+        "scamalytics_proxy.is_datacenter", "scamalytics_proxy.is_vpn",
+        "scamalytics_proxy.is_apple_icloud_private_relay",
+        "scamalytics_proxy.is_amazon_aws", "scamalytics_proxy.is_google",
+        "scamalytics_proxy.is_resproxy", "is_blacklisted_external",
+        "credits.used", "credits.remaining", "credits.last_sync_timestamp_utc",
+        "credits.seconds_elapsed_since_last_sync", "credits.note", "exec",
+    ],
+    "external_datasources": {
+        "dbip": [
+            "ip_country_code", "ip_state_name", "ip_district_name", "ip_city",
+            "ip_postcode", "ip_geolocation", "ip_country_name", "isp_name",
+            "org_name", "connection_type", "history_monthly", "datasource_name",
+            "license_info",
+        ],
+        "ip2proxy": ["proxy_type", "datasource_name", "license_info"],
+        "ip2proxy_lite": [
+            "asn", "as_name", "proxy_type", "proxy_last_seen", "usage_type",
+            "ip_blacklisted", "ip_blacklist_type", "ip_provider", "ip_country_code",
+            "ip_country_name", "ip_district_name", "ip_city", "isp_name", "domain",
+            "datasource_name", "license_info", "last_updated_timestamp_utc",
+        ],
+        "maxmind_geolite2": [
+            "asn", "as_name", "ip_geoname_id", "ip_location_accuracy_km",
+            "ip_country_code", "ip_country_name", "ip_state_name",
+            "ip_district_name", "ip_city", "ip_metro_code", "ip_postcode",
+            "ip_geolocation", "ip_time_zone", "datasource_name", "license_info",
+            "last_updated_timestamp_utc",
+        ],
+        "ipinfo": [
+            "asn", "as_name", "as_domain", "ip_range_from", "ip_range_to",
+            "ip_country_code", "ip_country_name", "ip_continent_code",
+            "ip_continent_name", "datasource_name", "license_info",
+            "last_updated_timestamp_utc",
+        ],
+        "firehol": [
+            "ip_blacklisted_30", "ip_blacklisted_1day", "is_proxy",
+            "datasource_name", "license_info", "last_updated_timestamp_utc",
+        ],
+        "ipsum": [
+            "ip_blacklisted", "num_blacklists", "datasource_name", "license_info",
+            "last_updated_timestamp_utc",
+        ],
+        "spamhaus_drop": [
+            "ip_blacklisted", "datasource_name", "license_info",
+            "last_updated_timestamp_utc",
+        ],
+        "x4bnet": [
+            "is_vpn", "is_datacenter", "is_tor", "is_blacklisted_spambot",
+            "is_bot_operamini", "is_bot_semrush", "datasource_name", "license_info",
+            "last_updated_timestamp_utc",
+        ],
+        "google": [
+            "is_google_general", "is_googlebot", "is_special_crawler",
+            "is_user_triggered_fetcher", "is_google_cloud", "datasource_name",
+            "license_info", "last_updated_timestamp_utc",
+        ],
+        "amazon_aws": ["data", "datasource_name", "license_info", "last_updated_timestamp_utc"],
+        "apple_icloud_private_relay": [
+            "data.ip_prefix", "data.country_code", "data.state_code", "data.city",
+            "data.postcode", "datasource_name", "license_info",
+            "last_updated_timestamp_utc",
+        ],
+        "residential_proxy_DBI": [
+            "is_resproxy", "score", "proxy_type", "is_datacenter",
+            "last_proxy_provider", "first_seen_at", "last_seen_at", "num_days_seen",
+            "license_info", "last_updated_timestamp_utc",
+        ],
+    },
+}
+
+# Tier labels follow the v3.2 field reference. The docs are inconsistent about
+# ISP-level score/risk: the response-tier overview and examples differ from
+# the field-reference table, so we label those fields explicitly as ambiguous.
+SCAMALYTICS_FIELD_TIERS = {
+    "scamalytics.scamalytics_isp": "Premium",
+    "scamalytics.scamalytics_org": "Premium",
+    "scamalytics.scamalytics_isp_score": "Documentation contradictoire",
+    "scamalytics.scamalytics_isp_risk": "Documentation contradictoire",
+    "scamalytics.scamalytics_proxy.is_resproxy": "Premium",
+    "external_datasources.dbip": "Premium",
+    "external_datasources.ip2proxy.proxy_type": "Premium",
+    "external_datasources.residential_proxy_DBI.score": "Premium",
+    "external_datasources.residential_proxy_DBI.proxy_type": "Premium",
+    "external_datasources.residential_proxy_DBI.is_resproxy": "Premium",
+    "external_datasources.residential_proxy_DBI.last_proxy_provider": "Premium",
+    "external_datasources.residential_proxy_DBI.first_seen_at": "Premium",
+    "external_datasources.residential_proxy_DBI.last_seen_at": "Premium",
+    "external_datasources.residential_proxy_DBI.num_days_seen": "Premium",
+}
+
+def _get_path(root, dotted_path):
+    value = root
+    for part in dotted_path.split("."):
+        if not isinstance(value, dict) or part not in value:
+            return False, None
+        value = value[part]
+    return True, value
+
+
+def _value_status(present, value):
+    if not present:
+        return "missing_from_response"
+    if isinstance(value, str) and value.startswith("PREMIUM FIELD"):
+        return "premium_locked"
+    if value is None:
+        return "null_returned"
+    if value is False:
+        return "returned_false"
+    if value is True:
+        return "returned_true"
+    if value == "":
+        return "empty_string"
+    if isinstance(value, list) and not value:
+        return "empty_array"
+    if isinstance(value, dict) and not value:
+        return "empty_object"
+    return "value_returned"
+
+
+def build_field_inventory(data):
+    """Report every documented v3.2 field's tier, presence and exact returned value."""
+    scam = data.get("scamalytics") if isinstance(data.get("scamalytics"), dict) else {}
+    external = data.get("external_datasources") if isinstance(data.get("external_datasources"), dict) else {}
+    inventory = {"scamalytics": {}, "external_datasources": {}}
+
+    for field in SCAMALYTICS_SCHEMA["scamalytics"]:
+        present, value = _get_path(scam, field)
+        full_path = "scamalytics." + field
+        inventory["scamalytics"][field] = {
+            "tier": SCAMALYTICS_FIELD_TIERS.get(full_path, "Essential"),
+            "status": _value_status(present, value),
+            "value": value if present else None,
+        }
+
+    for source, fields in SCAMALYTICS_SCHEMA["external_datasources"].items():
+        source_data = external.get(source) if isinstance(external.get(source), dict) else {}
+        source_inventory = {}
+        for field in fields:
+            present, value = _get_path(source_data, field)
+            full_path = f"external_datasources.{source}.{field}"
+            tier = SCAMALYTICS_FIELD_TIERS.get(
+                full_path,
+                "Premium" if source in ("dbip",) else "Essential",
+            )
+            source_inventory[field] = {
+                "tier": tier,
+                "status": _value_status(present, value),
+                "value": value if present else None,
+            }
+        inventory["external_datasources"][source] = source_inventory
+
+    return inventory
+
+
+def summarize_field_inventory(inventory):
+    """Machine-readable coverage overview; false is a returned value, not missing data."""
+    summary = {}
+    all_entries = []
+    for group, items in inventory.items():
+        if group == "scamalytics":
+            entries = [("scamalytics." + k, v) for k, v in items.items()]
+        else:
+            entries = [
+                (f"external_datasources.{source}.{field}", value)
+                for source, fields in items.items()
+                for field, value in fields.items()
+            ]
+        for path, entry in entries:
+            all_entries.append((path, entry))
+    statuses = {}
+    tiers = {}
+    for _, entry in all_entries:
+        statuses[entry["status"]] = statuses.get(entry["status"], 0) + 1
+        tiers[entry["tier"]] = tiers.get(entry["tier"], 0) + 1
+    summary["documented_fields_total"] = len(all_entries)
+    summary["by_status"] = statuses
+    summary["by_tier"] = tiers
+    summary["missing_fields"] = [path for path, entry in all_entries if entry["status"] == "missing_from_response"]
+    summary["premium_locked_fields"] = [path for path, entry in all_entries if entry["status"] == "premium_locked"]
+    return summary
+
+
 def clean_premium_fields(value):
     """Remplace les placeholders Essential par None sans détruire la réponse brute."""
     if isinstance(value, dict):
@@ -298,8 +489,10 @@ def clean_premium_fields(value):
 
 
 def normalize_scamalytics_response(ip, data):
-    """Normalise les champs documentés et conserve la réponse API complète."""
+    """Normalize key fields without discarding any original Scamalytics response data."""
     scam = data.get("scamalytics") or {}
+    if not isinstance(scam, dict):
+        raise UpstreamError("La propriété scamalytics n'est pas un objet JSON")
     if scam.get("status") != "ok":
         raise UpstreamError(scam.get("error", "Réponse Scamalytics avec status différent de ok"))
     returned_ip = scam.get("ip") or ip
@@ -311,29 +504,31 @@ def normalize_scamalytics_response(ip, data):
     if returned_ip != expected_ip:
         raise UpstreamError("L'API Scamalytics a renvoyé une IP différente de celle demandée")
 
-    external = clean_premium_fields(data.get("external_datasources") or {})
-    proxy = clean_premium_fields(scam.get("scamalytics_proxy") or {})
+    # Preserve the provider payload exactly. Premium placeholders and empty values
+    # are data too: do not convert them or collapse them into a false result.
+    external = data.get("external_datasources") or {}
+    if not isinstance(external, dict):
+        external = {}
+    proxy = scam.get("scamalytics_proxy") or {}
+    if not isinstance(proxy, dict):
+        proxy = {}
     dbip = external.get("dbip") or {}
     ip2lite = external.get("ip2proxy_lite") or {}
     ipinfo = external.get("ipinfo") or {}
     maxmind = external.get("maxmind_geolite2") or {}
 
-    isp = scam.get("scamalytics_isp")
-    organisation = scam.get("scamalytics_org")
-    if isinstance(isp, str) and isp.startswith("PREMIUM FIELD"):
-        isp = None
-    if isinstance(organisation, str) and organisation.startswith("PREMIUM FIELD"):
-        organisation = None
+    inventory = build_field_inventory(data)
+    inventory_summary = summarize_field_inventory(inventory)
 
     return {
         "ip": returned_ip,
-        "score": clean_premium_fields(scam.get("scamalytics_score")),
+        "score": scam.get("scamalytics_score"),
         "risque": scam.get("scamalytics_risk"),
         "scamalytics_url": scam.get("scamalytics_url"),
-        "isp": isp,
-        "organisation": organisation,
-        "isp_score": clean_premium_fields(scam.get("scamalytics_isp_score")),
-        "isp_risk": clean_premium_fields(scam.get("scamalytics_isp_risk")),
+        "isp": scam.get("scamalytics_isp"),
+        "organisation": scam.get("scamalytics_org"),
+        "isp_score": scam.get("scamalytics_isp_score"),
+        "isp_risk": scam.get("scamalytics_isp_risk"),
         "proxy": proxy,
         "is_datacenter": proxy.get("is_datacenter"),
         "is_vpn": proxy.get("is_vpn"),
@@ -343,7 +538,7 @@ def normalize_scamalytics_response(ip, data):
         "is_resproxy": proxy.get("is_resproxy"),
         "blacklisted_external": scam.get("is_blacklisted_external"),
         "credits": scam.get("credits"),
-        "credits_remaining": (scam.get("credits") or {}).get("remaining"),
+        "credits_remaining": (scam.get("credits") or {}).get("remaining") if isinstance(scam.get("credits"), dict) else None,
         "api_mode": scam.get("mode"),
         "api_exec": scam.get("exec"),
         "country": (maxmind.get("ip_country_name") or ipinfo.get("ip_country_name")
@@ -354,8 +549,13 @@ def normalize_scamalytics_response(ip, data):
         "city": maxmind.get("ip_city") or ip2lite.get("ip_city") or dbip.get("ip_city"),
         "asn": maxmind.get("asn") or ipinfo.get("asn") or ip2lite.get("asn"),
         "as_name": maxmind.get("as_name") or ipinfo.get("as_name") or ip2lite.get("as_name"),
+        # All 13 external source objects, unmodified.
         "sources": external,
-        "scamalytics": clean_premium_fields(scam),
+        # Exact provider objects and all documented paths with plan/status/value.
+        "scamalytics": scam,
+        "field_inventory": inventory,
+        "field_inventory_summary": inventory_summary,
+        # Full payload remains the source of truth, including undocumented future fields.
         "raw_response": data,
     }
 
@@ -431,7 +631,9 @@ def assess_report(report):
     if ip2lite.get("proxy_type") == "PUB":
         network_signals.append("IP2Proxy Lite classe l'IP comme proxy public")
     premium_type = ip2premium.get("proxy_type")
-    if premium_type not in (None, "", "0", 0):
+    if premium_type not in (None, "", "0", 0) and not (
+        isinstance(premium_type, str) and premium_type.startswith("PREMIUM FIELD")
+    ):
         network_signals.append(f"IP2Proxy Premium : {premium_type}")
     if x4b.get("is_tor") is True:
         network_signals.append("Nœud de sortie Tor détecté")
