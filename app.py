@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-HOST = os.getenv("HOST", "127.0.0.1")
+HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "8765"))
 APP_PASSWORD = os.getenv("APP_PASSWORD", "")
 SCAMALYTICS_USERNAME = os.getenv("SCAMALYTICS_USERNAME", "").strip()
