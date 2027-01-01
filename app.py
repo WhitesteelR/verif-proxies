@@ -364,9 +364,10 @@ SCAMALYTICS_SCHEMA = {
     },
 }
 
-# Tier labels follow the v3.2 field reference. The docs are inconsistent about
-# ISP-level score/risk: the response-tier overview and examples differ from
-# the field-reference table, so we label those fields explicitly as ambiguous.
+# Tier labels follow the published v3.2 documentation. The response-tier
+# overview and Essential examples conflict with the detailed field-reference
+# table for ISP score/risk and the top-level residential-proxy flag; these are
+# labelled as ambiguous instead of assuming access on the free tier.
 SCAMALYTICS_FIELD_TIERS = {
     "scamalytics.scamalytics_isp": "Premium",
     "scamalytics.scamalytics_org": "Premium",
@@ -594,8 +595,10 @@ def assess_report(report):
     elif score is None:
         unknown.append("score Scamalytics indisponible")
 
-    if report.get("isp_risk") in ("high", "very high"):
-        risk_signals.append(f"Risque ISP {report.get('isp_risk')} ({report.get('isp_score')})")
+    isp_risk = report.get("isp_risk")
+    if isp_risk in ("medium", "high", "very high"):
+        label = "Risque ISP moyen" if isp_risk == "medium" else f"Risque ISP {isp_risk}"
+        risk_signals.append(f"{label} ({report.get('isp_score')})")
     elif report.get("isp_score") is None:
         unknown.append("score ISP indisponible")
 
@@ -670,10 +673,10 @@ def assess_report(report):
         diagnostic = "À examiner"
     elif network_signals:
         diagnostic = "Indicateurs réseau détectés"
-    elif unknown:
-        diagnostic = "Données partielles"
     elif score is None:
         diagnostic = "Données insuffisantes"
+    elif unknown:
+        diagnostic = "Données partielles"
     else:
         diagnostic = "Aucun signal de risque majeur identifié dans les données reçues"
 
@@ -768,6 +771,8 @@ def diagnose(config, api_credentials=None):
         diagnostic = "Données Scamalytics incomplètes"
     elif network_signals:
         diagnostic = "Indicateurs réseau détectés"
+    elif "score Scamalytics indisponible" in unknown_fields:
+        diagnostic = "Données insuffisantes"
     elif unknown_fields:
         diagnostic = "Données partielles"
     else:
