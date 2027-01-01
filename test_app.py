@@ -237,7 +237,7 @@ class DiagnosticFlowTests(unittest.TestCase):
 
 class ExportTests(unittest.TestCase):
     def test_chunked_http_body_is_decoded(self):
-        self.assertEqual(app.decode_chunked(b"3\\r\\nabc\\r\\n2\\r\\nde\\r\\n0\\r\\n\\r\\n"), b"abcde")
+        self.assertEqual(app.decode_chunked(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"), b"abcde")
 
     def test_csv_quotes_nested_objects(self):
         csv_text = app.export_csv([{"ip": "198.51.100.1", "sources": {"x": "y"}}])
