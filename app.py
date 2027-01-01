@@ -373,7 +373,6 @@ SCAMALYTICS_FIELD_TIERS = {
     "scamalytics.scamalytics_org": "Premium",
     "scamalytics.scamalytics_isp_score": "Documentation contradictoire",
     "scamalytics.scamalytics_isp_risk": "Documentation contradictoire",
-    "scamalytics.scamalytics_proxy.is_resproxy": "Premium",
     "external_datasources.dbip": "Premium",
     "external_datasources.ip2proxy.proxy_type": "Premium",
     "external_datasources.residential_proxy_DBI.score": "Premium",
