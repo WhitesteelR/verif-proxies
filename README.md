@@ -10,6 +10,7 @@ Application web Python pour vérifier la connectivité d'une liste de proxies HT
 - Mode test (paramètre API \`test=1\`) ou mode live.
 - Lecture des données Scamalytics et des sources tierces (IP2Proxy Lite/Premium, MaxMind, IPInfo, FireHOL, IPsum, Spamhaus, x4bnet, Google, AWS, Apple, DBIP et residential_proxy_DBI).
 - Conservation du JSON brut renvoyé par Scamalytics pour ne pas perdre de champs ou de métadonnées.
+- Inventaire des champs de la documentation v3.2 avec niveau d'accès, valeur retournée, champ Premium verrouillé, valeur nulle ou champ absent.
 - Exports JSON, CSV et TXT.
 - Aucun appel à Claude, OpenRouter ou à un service d'IA externe.
 
@@ -56,6 +57,10 @@ Un port par défaut peut être saisi pour le format \`username:password@host\`. 
 ## Comprendre les résultats
 
 Le score Scamalytics est un signal de risque IP, avec les bandes documentées suivantes : 0–19 faible, 20–59 moyen, 60–89 élevé, 90–100 très élevé.
+
+Les diagnostics distinguent « À examiner » (score moyen/élevé ou liste noire), « Indicateurs réseau détectés » (VPN, Tor, datacenter, proxy ou infrastructure cloud), « Données partielles/insuffisantes » et l'absence de signal majeur. Un indicateur réseau n'est pas automatiquement une preuve de fraude.
+
+La documentation v3.2 comporte des contradictions sur le niveau d'accès de `scamalytics_isp_score`, `scamalytics_isp_risk` et `scamalytics_proxy.is_resproxy` : la synthèse, les exemples Essential et la table de référence détaillée ne concordent pas. Le programme conserve ces valeurs si elles sont renvoyées, mais marque leur niveau d'accès comme « Documentation contradictoire » au lieu de garantir leur disponibilité en gratuit.
 
 Les indicateurs réseau (VPN, datacenter, proxy résidentiel, AWS, Google, iCloud, proxy public ou Tor) sont affichés séparément des signalements de listes noires et du score. Une IP appartenant à AWS ou à Google n'est pas, à elle seule, une preuve de fraude.
 
