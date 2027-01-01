@@ -19,33 +19,34 @@ Python 3.10+ recommandé. Aucune dépendance externe.
 
 \`\`\`bash
 export APP_PASSWORD='choisir-un-mot-de-passe-long'
+export SCAMALYTICS_USERNAME='ton-username'
+export SCAMALYTICS_API_KEY='ta-cle-api'
+export SCAMALYTICS_NODE='api12'
 python app.py
 \`\`\`
 
-Ouvrir \`http://127.0.0.1:8765\`.
+Ouvrir ensuite \`http://127.0.0.1:8765\`.
 
 Le serveur écoute sur \`127.0.0.1\` par défaut, donc uniquement sur la machine locale.
 
-## Déploiement sur un hébergeur
+## Déploiement sur Render ou un autre hébergeur
 
-Pour rendre le serveur accessible par le service d'hébergement, configurer :
+Configurer ces variables dans les paramètres du service, comme secrets :
 
 - \`HOST=0.0.0.0\`
 - \`PORT\` fourni par la plateforme
-- \`APP_PASSWORD\` avec un mot de passe long et unique
+- \`APP_PASSWORD\` : mot de passe long et unique pour protéger l'interface
+- \`SCAMALYTICS_USERNAME\` : username Scamalytics
+- \`SCAMALYTICS_API_KEY\` : clé API Scamalytics (secret)
+- \`SCAMALYTICS_NODE\` : \`api12\` pour l'Europe ou \`api11\` pour les États-Unis, selon le nœud lié à ton compte
 
-L'application refuse de démarrer sur une interface publique si \`APP_PASSWORD\` n'est pas défini. Utiliser HTTPS côté hébergeur ou reverse proxy. Ne jamais déposer la clé API Scamalytics dans le dépôt GitHub.
+L'application refuse de démarrer sur une interface publique si \`APP_PASSWORD\` n'est pas défini. La clé API est lue uniquement par le backend : elle n'est pas demandée ni traitée par le JavaScript du navigateur, ni enregistrée dans le dépôt GitHub. Utiliser HTTPS côté hébergeur ou reverse proxy.
 
-Un modèle de déploiement Render est disponible dans \`render.yaml\`. Après avoir créé le service, ajoute le secret \`APP_PASSWORD\` dans les variables d'environnement Render.
+Un modèle Render est disponible dans \`render.yaml\`. Lors de la création du service, Render demandera les secrets marqués \`sync: false\`.
 
 ## Configuration Scamalytics
 
-Dans l'interface, saisir le username et la clé API. Choisir le nœud lié au compte au moment de l'inscription :
-
-- Europe : \`api12.scamalytics.com/v3/\`
-- États-Unis : \`api11.scamalytics.com/v3/\`
-
-La requête utilise le chemin \`/v3/{username}\` et les paramètres \`key\` et \`ip\`. Le mode test ajoute \`test=1\`.
+Le compte est lié au nœud choisi lors de l'inscription. La requête utilise le chemin \`/v3/{username}\` et les paramètres \`key\` et \`ip\`. Le mode test ajoute \`test=1\`.
 
 Scamalytics indique qu'un appel live réussi consomme un crédit. La limite fair-use du mode test est de 5 % de l'allocation mensuelle et les comptes gratuits sont limités à 250 appels test par mois. Le programme consulte chaque IP distincte observée : avec 3 tentatives et 3 IP différentes, il peut donc effectuer 3 appels API pour un proxy.
 
