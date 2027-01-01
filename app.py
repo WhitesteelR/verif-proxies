@@ -374,7 +374,6 @@ SCAMALYTICS_FIELD_TIERS = {
     "scamalytics.scamalytics_isp_score": "Documentation contradictoire",
     "scamalytics.scamalytics_isp_risk": "Documentation contradictoire",
     "scamalytics.scamalytics_proxy.is_resproxy": "Documentation contradictoire",
-    "external_datasources.dbip": "Premium",
     "external_datasources.ip2proxy.proxy_type": "Premium",
     "external_datasources.residential_proxy_DBI.score": "Premium",
     "external_datasources.residential_proxy_DBI.proxy_type": "Premium",
@@ -447,7 +446,7 @@ def build_field_inventory(data):
             full_path = f"external_datasources.{source}.{field}"
             tier = SCAMALYTICS_FIELD_TIERS.get(
                 full_path,
-                "Premium" if source in ("dbip",) else "Essential",
+                "Premium" if source == "dbip" and field not in ("datasource_name", "license_info") else "Essential",
             )
             source_inventory[field] = {
                 "tier": tier,
