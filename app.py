@@ -615,17 +615,20 @@ function addCell(row,value,css=""){
 }
 function renderRow(index,report){
  const tr=document.createElement("tr");
+ const isError=Boolean(report.error)||report.diagnostic==="Erreur";
  const ips=(report.exit_ips_observed||[]).join(", ");
  const riskSignals=(report.risk_signals||[]).join("; ");
  const risk=report.risque||"—";
- const css=report.diagnostic==="À examiner"?"bad":report.diagnostic==="Aucun signal de risque majeur identifié dans les données reçues"?"good":"warn";
+ const css=isError?"bad":report.diagnostic==="À examiner"?"bad":report.diagnostic==="Aucun signal de risque majeur identifié dans les données reçues"?"good":"warn";
+ const diagnostic=isError?"Erreur — "+(report.error||"diagnostic impossible"):report.diagnostic||"Erreur";
+ const signalText=isError?"Non évalué — "+(report.error||"diagnostic impossible"):(riskSignals||"Aucun signal de risque déclaré dans les données reçues");
  [
-  index+1,ips,display(report.score),risk,
+  index+1,ips||"—",display(report.score),risk,
   [report.country,report.city].filter(Boolean).join(" / ")||"—",
   report.latency_avg_ms===undefined?"—":report.latency_avg_ms+" ms",
-  report.diagnostic||"Erreur",
-  riskSignals||"Aucun signal de risque déclaré"
- ].forEach((value,i)=>addCell(tr,String(value),i===6?css:""));
+  diagnostic,
+  signalText
+ ].forEach((value,i)=>addCell(tr,String(value),(i===6||i===7)&&isError?"bad":i===6?css:""));
  $("results").appendChild(tr);
 }
 $("run").onclick=async()=>{
