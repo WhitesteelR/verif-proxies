@@ -235,6 +235,32 @@ class DiagnosticFlowTests(unittest.TestCase):
         self.assertEqual(result["connection_attempts"], 3)
 
 
+
+class HTTPHandlerTests(unittest.TestCase):
+    def test_health_endpoint_is_public_but_homepage_requires_auth(self):
+        import threading
+        import urllib.error
+        import urllib.request
+        from http.server import ThreadingHTTPServer
+
+        with patch("app.APP_PASSWORD", "test-password"):
+            server = ThreadingHTTPServer(("127.0.0.1", 0), app.Handler)
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            base = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with urllib.request.urlopen(base + "/health", timeout=3) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertEqual(json.loads(response.read()), {"status": "ok"})
+                with self.assertRaises(urllib.error.HTTPError) as error:
+                    urllib.request.urlopen(base + "/", timeout=3)
+                self.assertEqual(error.exception.code, 401)
+            finally:
+                server.shutdown()
+                server.server_close()
+                thread.join(timeout=3)
+
+
 class ExportTests(unittest.TestCase):
     def test_chunked_http_body_is_decoded(self):
         self.assertEqual(app.decode_chunked(b"3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"), b"abcde")
