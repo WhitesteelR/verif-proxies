@@ -495,7 +495,8 @@ function renderResult(index,item){
  if(item.error){
   meta.textContent="Erreur : "+item.error;
  }else{
-  meta.textContent=(item.proxy_endpoint||"Proxy")+" · "+(item.protocol||"")+" · HTTP Scamalytics "+(item.scamalytics_http_status??"inconnu")+" · "+(item.connection_latency_ms??"—")+" ms";
+  const attempts=(item.scalamalytics_node_attempts||[]).map(x=>x.node+":"+x.http_status).join(" → ");
+  meta.textContent=(item.proxy_endpoint||"Proxy")+" · "+(item.protocol||"")+" · IP "+(item.exit_ip||"inconnue")+" · Scamalytics "+(item.scamalytics_node_used||"—")+" · HTTP "+(item.scamalytics_http_status??"inconnu")+" · "+(item.connection_latency_ms??"—")+" ms"+(attempts?" · essais "+attempts:"");
  }
  card.appendChild(meta);
 
