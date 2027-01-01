@@ -183,7 +183,7 @@ class ScamalyticsMappingTests(unittest.TestCase):
         self.assertEqual(len(expected_sources), 13)
         self.assertEqual(
             result["field_inventory"]["scamalytics"]["scamalytics_proxy.is_resproxy"]["tier"],
-            "Essential",
+            "Documentation contradictoire",
         )
 
         inventory = result["field_inventory"]["external_datasources"]
