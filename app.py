@@ -1,272 +1,165 @@
 #!/usr/bin/env python3
-"""Test de proxies (connexion, vitesse, rotation), rapport Scamalytics complet, avis de Claude Haiku."""
-import base64, hmac, ipaddress, json, os, re, socket, struct, time
-import urllib.error, urllib.parse, urllib.request
+"""Diagnostic réseau de proxies et rapports Scamalytics v3. Sans service d'IA."""
+import base64, csv, hmac, io, ipaddress, json, os, re, socket, struct, time
+import urllib.parse, urllib.request, urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PORT = int(os.environ.get("PORT", 8765))
-MDP = os.environ["APP_PASSWORD"]
-MODELE = "anthropic/claude-haiku-5.5"
-ECHO = "api.ipify.org"
+PORT = int(os.getenv("PORT", "8765"))
+APP_PASSWORD = os.getenv("APP_PASSWORD", "")
+ECHO_HOST = "api.ipify.org"
 
-def lire(s, n):
-    data = b""
-    while len(data) < n:
-        bloc = s.recv(n - len(data))
-        if not bloc:
-            raise OSError("connexion coupée")
-        data += bloc
-    return data
-
-def ip_publique(host):
-    try:
-        ip = socket.gethostbyname(host)
-    except OSError:
-        raise OSError("serveur introuvable (vérifie le format de la ligne)")
-    if not ipaddress.ip_address(ip).is_global:
-        raise OSError("adresse privée ou réservée refusée")
-    return ip
-
-def decouper(ligne):
-    """Accepte user:mdp@serveur:port, serveur:port@user:mdp et serveur:port:user:mdp."""
-    l = re.sub(r"^\w+://", "", ligne.strip())
-    if "@" in l:
-        a, b = l.rsplit("@", 1)
-        if not re.fullmatch(r"[^:]+:\d+", b):
-            a, b = l.split("@", 1)
-            a, b = b, a
-        user, _, mdp = a.partition(":")
-        host, _, port = b.partition(":")
+def parse_proxy(line, default_port=""):
+    line = re.sub(r"^(https?|socks5h?)://", "", line.strip(), flags=re.I)
+    if "@" in line:
+        left, right = line.rsplit("@", 1)
+        if ":" not in left: raise ValueError("Format attendu : user:password@host:port")
+        user, password = left.split(":", 1)
+        host, sep, port = right.rpartition(":")
+        if not sep: host, port = right, default_port
     else:
-        host, port, user, mdp = (l.split(":", 3) + ["", "", ""])[:4]
-    if not port.isdigit():
-        raise OSError("port manquant : ajoute-le après le serveur (ex. serveur.com:823)")
-    return host, int(port), user, mdp
+        parts = line.split(":", 3)
+        if len(parts) != 4: raise ValueError("Format attendu : user:password@host:port ou host:port:user:password")
+        host, port, user, password = parts
+    if not host or not user or not password or not str(port).isdigit() or not 1 <= int(port) <= 65535:
+        raise ValueError("Hôte, identifiants ou port invalide. Indique le port exact du fournisseur.")
+    return host, int(port), user, password
 
-def ip_sortie(host, port, user, mdp, mode):
-    with socket.create_connection((host, port), timeout=12) as s:
-        if mode == "socks5":
-            u, p = user.encode(), mdp.encode()
-            s.sendall(b"\x05\x01\x02" if u else b"\x05\x01\x00")
-            methode = lire(s, 2)[1]
-            if methode == 2:
-                s.sendall(b"\x01" + bytes([len(u)]) + u + bytes([len(p)]) + p)
-                if lire(s, 2)[1] != 0:
-                    raise OSError("identifiants du proxy refusés")
-            elif methode != 0:
-                raise OSError("méthode SOCKS5 refusée")
-            s.sendall(b"\x05\x01\x00\x03" + bytes([len(ECHO)]) + ECHO.encode() + struct.pack(">H", 80))
-            rep = lire(s, 4)
-            if rep[1] != 0:
-                raise OSError("le proxy refuse la connexion")
-            taille = {1: 4, 4: 16}.get(rep[3]) or lire(s, 1)[0]
-            lire(s, taille + 2)
-            chemin, auth = "/", ""
+def read_exact(sock, n):
+    out = b""
+    while len(out) < n:
+        part = sock.recv(n-len(out))
+        if not part: raise OSError("Connexion interrompue")
+        out += part
+    return out
+
+def exit_ip(host, port, user, password, protocol):
+    start = time.perf_counter()
+    with socket.create_connection((host, port), timeout=15) as s:
+        s.settimeout(15)
+        if protocol == "socks5":
+            u,p=user.encode(),password.encode()
+            s.sendall(b"\x05\x01\x02")
+            if read_exact(s,2) != b"\x05\x02": raise OSError("Authentification SOCKS5 non acceptée")
+            s.sendall(b"\x01"+bytes([len(u)])+u+bytes([len(p)])+p)
+            if read_exact(s,2) != b"\x01\x00": raise OSError("Identifiants SOCKS5 refusés")
+            h=ECHO_HOST.encode()
+            s.sendall(b"\x05\x01\x00\x03"+bytes([len(h)])+h+struct.pack(">H",80))
+            v,r,_,a=read_exact(s,4)
+            if v!=5 or r: raise OSError(f"Échec SOCKS5 ({r})")
+            if a==1: read_exact(s,4)
+            elif a==4: read_exact(s,16)
+            elif a==3: read_exact(s,read_exact(s,1)[0])
+            else: raise OSError("Réponse SOCKS5 invalide")
+            read_exact(s,2)
+            s.sendall(f"GET / HTTP/1.1\r\nHost: {ECHO_HOST}\r\nConnection: close\r\n\r\n".encode())
         else:
-            chemin = f"http://{ECHO}/"
-            jeton = base64.b64encode(f"{user}:{mdp}".encode()).decode()
-            auth = f"Proxy-Authorization: Basic {jeton}\r\n" if user else ""
-        s.sendall(f"GET {chemin} HTTP/1.1\r\nHost: {ECHO}\r\n{auth}Connection: close\r\n\r\n".encode())
-        rep = b""
-        while len(rep) < 8192 and (bloc := s.recv(1024)):
-            rep += bloc
-    tete, _, corps = rep.partition(b"\r\n\r\n")
-    statut = tete.split(b"\r\n")[0]
-    if b" 200 " not in statut:
-        raise OSError("le proxy répond : " + (statut.decode(errors="replace")[:60] or "rien"))
-    ip = corps.decode().strip()
+            token=base64.b64encode(f"{user}:{password}".encode()).decode()
+            s.sendall((f"GET http://{ECHO_HOST}/ HTTP/1.1\r\nHost: {ECHO_HOST}\r\nProxy-Authorization: Basic {token}\r\nConnection: close\r\n\r\n").encode())
+        data=b""
+        while len(data)<8192:
+            part=s.recv(2048)
+            if not part: break
+            data+=part
+    head,_,body=data.partition(b"\r\n\r\n")
+    if b" 200 " not in head.split(b"\r\n",1)[0]: raise OSError("Réponse proxy invalide : "+head[:100].decode("latin1","replace"))
+    ip=body.decode("ascii","ignore").strip()
     ipaddress.ip_address(ip)
-    return ip
+    return ip, round((time.perf_counter()-start)*1000,1)
 
-def tester(ligne, mode):
-    host, port, user, mdp = decouper(ligne)
-    serveur = ip_publique(host)
-    modes = ["http", "socks5"] if mode == "auto" else [mode]
-    ips, temps, erreur = [], [], None
-    for essai in range(3):
-        for m in list(modes):
-            debut = time.time()
-            try:
-                ips.append(ip_sortie(serveur, port, user, mdp, m))
-                temps.append(time.time() - debut)
-                modes = [m]
-                break
-            except (OSError, ValueError) as e:
-                erreur = str(e)
-        if not ips:
-            raise OSError("proxy inutilisable : " + erreur)
-    return f"{host}:{port}", ips[0], {"protocole": modes[0], "essais_reussis": f"{len(ips)}/3",
-        "temps_moyen_s": round(sum(temps) / len(temps), 1), "ip_differentes": len(set(ips))}
-
-def appel(req, service):
+def api_json(url):
+    req=urllib.request.Request(url,headers={"User-Agent":"proxy-network-diagnostics/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=120) as r:
-            return json.load(r)
+        with urllib.request.urlopen(req,timeout=30) as r: return json.load(r)
     except urllib.error.HTTPError as e:
-        raise OSError(f"{service} HTTP {e.code} (vérifie la clé et les crédits)")
+        raise OSError(f"Scamalytics HTTP {e.code}: {e.read(500).decode('utf8','replace')}") from e
 
-def propre(v):
-    return None if v == "" or str(v).startswith("PREMIUM") else v
+def check_scam(ip, username, key, node, test):
+    if node not in ("api11","api12"): raise ValueError("Nœud Scamalytics invalide")
+    q={"key":key,"ip":ip}
+    if test: q["test"]="1"
+    url=f"https://{node}.scamalytics.com/v3/{urllib.parse.quote(username,safe='')}?{urllib.parse.urlencode(q)}"
+    data=api_json(url); scam=data.get("scamalytics") or {}
+    if scam.get("status")!="ok": raise OSError(scam.get("error","Réponse Scamalytics invalide"))
+    ext=data.get("external_datasources") or {}; proxy=scam.get("scamalytics_proxy") or {}
+    ip2=ext.get("ip2proxy_lite") or {}; mm=ext.get("maxmind_geolite2") or {}
+    fire=ext.get("firehol") or {}; ipsum=ext.get("ipsum") or {}; spam=ext.get("spamhaus_drop") or {}; x4=ext.get("x4bnet") or {}
+    def val(d,k):
+        v=d.get(k) if isinstance(d,dict) else None
+        return None if v in (None,"") or (isinstance(v,str) and v.startswith("PREMIUM FIELD")) else v
+    return {"ip":ip,"score":scam.get("scamalytics_score"),"risque":scam.get("scamalytics_risk"),
+      "isp":val(scam,"scamalytics_isp"),"organisation":val(scam,"scamalytics_org"),
+      "is_datacenter":proxy.get("is_datacenter"),"is_vpn":proxy.get("is_vpn"),"is_resproxy":proxy.get("is_resproxy"),
+      "is_icloud_private_relay":proxy.get("is_apple_icloud_private_relay"),"is_tor":x4.get("is_tor"),
+      "ip2proxy_type":val(ip2,"proxy_type"),"ip2proxy_usage_type":val(ip2,"usage_type"),
+      "blacklisted_external":scam.get("is_blacklisted_external"),"firehol_blacklisted_30d":fire.get("ip_blacklisted_30"),
+      "firehol_blacklisted_1d":fire.get("ip_blacklisted_1day"),"ipsum_blacklist_count":ipsum.get("num_blacklists"),
+      "spamhaus_blacklisted":spam.get("ip_blacklisted"),"spambot":x4.get("is_blacklisted_spambot"),
+      "country":val(mm,"ip_country_name"),"city":val(mm,"ip_city"),"asn":val(mm,"asn"),"as_name":val(mm,"as_name"),
+      "scamalytics_url":scam.get("scamalytics_url"),"credits_remaining":(scam.get("credits") or {}).get("remaining"),
+      "api_mode":scam.get("mode")}
 
-def verifier(cfg):
-    if cfg["mode"] == "direct":
-        l = re.sub(r"^\w+://", "", cfg["ligne"].strip()).split("@")[-1]
-        nom = l.split(":")[0]
-        ip, mesures = ip_publique(nom), {}
-    else:
-        nom, ip, mesures = tester(cfg["ligne"], cfg["mode"])
-    url = "https://%s.scamalytics.com/v3/%s?%s" % (
-        "api11" if cfg["node"] == "api11" else "api12",
-        urllib.parse.quote(cfg["user"], safe=""),
-        urllib.parse.urlencode({"key": cfg["key"], "ip": ip}))
-    data = appel(urllib.request.Request(url, headers={"User-Agent": "verif-proxies"}), "Scamalytics")
-    s = data.get("scamalytics", {})
-    if s.get("status") != "ok":
-        raise OSError(s.get("error", "erreur Scamalytics"))
-    e = data.get("external_datasources", {})
-    g = lambda source, champ: propre(e.get(source, {}).get(champ))
-    f = s.get("scamalytics_proxy", {})
-    r = {"ip": ip, **mesures, "score": s.get("scamalytics_score"), "risque": s.get("scamalytics_risk"),
-         "score_operateur": s.get("scamalytics_isp_score"),
-         "operateur": g("maxmind_geolite2", "as_name"), "pays": g("maxmind_geolite2", "ip_country_code"),
-         "ville": g("maxmind_geolite2", "ip_city"), "connexion": g("dbip", "connection_type"),
-         "usage": g("ip2proxy_lite", "usage_type"), "residentiel": f.get("is_resproxy"),
-         "datacenter": bool(f.get("is_datacenter") or g("x4bnet", "is_datacenter")),
-         "vpn": bool(f.get("is_vpn") or g("x4bnet", "is_vpn")), "tor": g("x4bnet", "is_tor"),
-         "proxy_public": bool(g("firehol", "is_proxy") or g("ip2proxy_lite", "proxy_type") == "PUB"),
-         "liste_noire": bool(s.get("is_blacklisted_external") or g("spamhaus_drop", "ip_blacklisted")),
-         "nb_listes_noires": g("ipsum", "num_blacklists"), "spambot": g("x4bnet", "is_blacklisted_spambot")}
-    alertes = [t for k, t in (("datacenter", "datacenter"), ("vpn", "VPN"), ("tor", "Tor"),
-               ("proxy_public", "proxy public connu"), ("liste_noire", "liste noire"), ("spambot", "spam"),
-               ("residentiel", "proxy résidentiel détecté")) if r[k]]
-    if (r["score"] or 0) >= 20:
-        alertes.append(f"score {r['score']}")
-    if mesures.get("ip_differentes", 1) > 1:
-        alertes.append("l'IP change à chaque connexion")
-    return {"proxy": nom, "alertes": alertes, "rapport": r}
+def diagnose(c):
+    host,port,user,pw=parse_proxy(c.get("line",""),c.get("default_port",""))
+    protocol=c.get("protocol","http")
+    if protocol not in ("http","socks5"): raise ValueError("Protocole invalide")
+    tries=[]; errors=[]
+    for _ in range(3):
+        try: tries.append(exit_ip(host,port,user,pw,protocol))
+        except Exception as e: errors.append(str(e))
+    if not tries: raise OSError(errors[-1])
+    ips=sorted({x[0] for x in tries}); ip=tries[-1][0]
+    report=check_scam(ip,c["scamalytics_username"],c["scamalytics_key"],c.get("node","api12"),bool(c.get("test_mode")))
+    score=report.get("score"); signals=[]
+    if isinstance(score,(int,float)) and score>=60: signals.append("Score de risque élevé ou très élevé")
+    elif isinstance(score,(int,float)) and score>=20: signals.append("Score de risque moyen")
+    for field,label in (("is_datacenter","Datacenter"),("is_vpn","VPN"),("is_tor","Tor"),("blacklisted_external","Liste noire externe"),("spambot","Spambot"),("spamhaus_blacklisted","Spamhaus")):
+        if report.get(field) is True: signals.append(label+" signalé")
+    if len(ips)>1: signals.append("IP de sortie variable pendant les tests")
+    report.update({"proxy_endpoint":f"{host}:{port}","protocol":protocol,"connection_attempts":len(tries),
+      "connection_success_rate":len(tries)/3,"latency_avg_ms":round(sum(x[1] for x in tries)/len(tries),1),
+      "exit_ips_observed":ips,"connection_errors":errors,"diagnostic":"À examiner" if signals else ("Données insuffisantes" if score is None else "Aucun signal négatif majeur dans les données reçues"),
+      "signaux":signals})
+    return report
 
-CONSIGNE = """Tu juges des proxies selon la demande de l'utilisateur, à partir de leurs rapports.
-null signifie inconnu : ne devine jamais un résidentiel ou un type de connexion.
-Le nom de l'opérateur est un indice, pas une preuve.
-Réponds seulement en JSON : {"avis":[{"n":numéro,"ok":true, false ou null si on ne peut pas décider,"raison":"très courte, en français"}]}
-Donne exactement un avis par proxy."""
+class Handler(BaseHTTPRequestHandler):
+    def auth(self):
+        if not APP_PASSWORD: return True
+        try: supplied=base64.b64decode(self.headers.get("Authorization","").split(" ",1)[1]).decode().split(":",1)[1]
+        except Exception: supplied=""
+        if hmac.compare_digest(supplied,APP_PASSWORD): return True
+        self.send_response(401); self.send_header("WWW-Authenticate",'Basic realm="Proxy diagnostics"'); self.end_headers(); return False
+    def send(self,obj,status=200,ctype="application/json; charset=utf-8"):
+        b=obj.encode() if isinstance(obj,str) else json.dumps(obj,ensure_ascii=False).encode()
+        self.send_response(status); self.send_header("Content-Type",ctype); self.send_header("Content-Length",str(len(b))); self.send_header("Cache-Control","no-store"); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        if not self.auth(): return
+        if self.path!="/": return self.send({"error":"Not found"},404)
+        self.send(PAGE,ctype="text/html; charset=utf-8")
+    def do_POST(self):
+        if not self.auth(): return
+        if self.path!="/check": return self.send({"error":"Not found"},404)
+        try:
+            n=int(self.headers.get("Content-Length","0"))
+            if not 0<n<=20000: raise ValueError("Taille de requête invalide")
+            c=json.loads(self.rfile.read(n)); self.send({"report":diagnose(c)})
+        except Exception as e: self.send({"error":str(e)},400)
+    def log_message(self,*a): pass
 
-def trier(cfg):
-    cle = os.environ.get("OPENROUTER_KEY")
-    if not cle:
-        raise OSError("OPENROUTER_KEY absente sur Render")
-    recu = "Demande : " + cfg["prompt"][:2000] + "\nRapports : " + json.dumps(cfg["rows"], ensure_ascii=False)
-    corps = {"model": MODELE, "messages": [{"role": "system", "content": CONSIGNE}, {"role": "user", "content": recu}]}
-    req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", json.dumps(corps).encode(),
-                                 {"Authorization": "Bearer " + cle, "Content-Type": "application/json"})
-    texte = appel(req, "OpenRouter")["choices"][0]["message"]["content"]
-    return {"avis": json.loads(re.search(r"\{.*\}", texte, re.S).group())["avis"], "recu": recu}
-
-PAGE = """<!doctype html><html lang="fr"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Vérif proxies</title>
-<style>
-:root{color-scheme:dark}
-body{background:#191815;color:#f3f0e8;font:16px system-ui,sans-serif;max-width:900px;margin:auto;padding:20px}
-label{display:block;border:2px solid #f5b32f;border-radius:10px;padding:8px 12px;margin:10px 0;font-weight:700}
-input,textarea,select{display:block;box-sizing:border-box;width:100%;margin-top:4px;background:transparent;border:0;color:#ecd39a;font:15px ui-monospace,monospace}
-option{background:#191815}
-button{background:#d9714a;color:#fff;border:0;border-radius:8px;padding:10px 18px;font:700 16px system-ui;margin:4px 8px 4px 0;cursor:pointer}
-#sugg{background:none;border:1px dashed #f5b32f;font-weight:400;font-size:14px;text-align:left}
-button:disabled{opacity:.5}
-div{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}td{padding:6px;border-bottom:1px solid #444;vertical-align:top}
-pre{white-space:pre-wrap;word-break:break-all;font-size:12px}
-</style>
-<h1>Vérificateur de proxies</h1>
-<label>Username Scamalytics<input id="user" autocomplete="off"></label>
-<label>Clé API Scamalytics<input id="key" type="password" autocomplete="off"></label>
-<label>Serveur Scamalytics<select id="node"><option value="api12">api12 (Europe)</option><option value="api11">api11 (États-Unis)</option></select></label>
-<label>Type de proxy<select id="mode"><option value="auto">Automatique</option><option value="http">HTTP</option><option value="socks5">SOCKS5</option><option value="direct">Tester seulement l'IP écrite</option></select></label>
-<label>Liste (user:motdepasse@serveur:port ou serveur:port:user:motdepasse)<textarea id="liste" rows="7"></textarea></label>
-<label>Ton prompt<textarea id="prompt" rows="4" placeholder="Écris ce que tu veux faire avec la liste"></textarea></label>
-<button id="sugg">Suggestion : garde seulement les proxies propres (sans alerte), stables et rapides.</button><br>
-<button id="go">Lancer</button><button id="copie">Copier les proxies gardés</button>
-<p id="etat" role="status"></p><div><table id="res"></table></div>
-<details><summary>Voir exactement ce que l'IA a reçu</summary><pre id="recu"></pre></details>
+PAGE = """<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Diagnostic proxies</title>
+<style>body{background:#17191d;color:#eef1f5;font:15px system-ui;max-width:1000px;margin:auto;padding:22px}input,textarea,select{display:block;width:100%;box-sizing:border-box;margin:6px 0 12px;padding:9px;background:#222;color:white;border:1px solid #59616d;border-radius:6px}textarea{height:150px}button{padding:10px 15px;margin:6px;background:#e5a13b;border:0;border-radius:6px;font-weight:bold}pre{white-space:pre-wrap;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}</style>
+<h1>Diagnostic de proxies</h1><p>Tests de connexion et rapports Scamalytics. Aucun service d'IA externe. Un résultat ne garantit pas l'acceptation par un site tiers.</p>
+<div class="grid"><label>Username Scamalytics<input id="u"></label><label>Clé API Scamalytics<input id="k" type="password"></label><label>Nœud API<select id="node"><option value="api12">Europe (api12)</option><option value="api11">États-Unis (api11)</option></select></label><label>Protocole<select id="proto"><option>http</option><option>socks5</option></select></label><label>Port par défaut (facultatif)<input id="port"></label><label>Mode API<select id="test"><option value="0">Live (consomme des crédits)</option><option value="1">Test (quota limité)</option></select></label></div>
+<label>Proxies — un par ligne<textarea id="lines" placeholder="user:password@host:port"></textarea></label><button id="go">Lancer les tests</button><button id="json" disabled>Exporter JSON</button><button id="csv" disabled>Exporter CSV</button><p id="status">En attente.</p><pre id="out"></pre>
 <script>
-const $=id=>document.getElementById(id);let gardes=[];
-$("sugg").onclick=()=>$("prompt").value="Garde seulement les proxies propres (sans alerte), stables et rapides.";
-const post=async(url,data)=>{try{return await(await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)})).json()}catch(e){return{erreur:"le serveur ne répond pas"}}};
-$("go").onclick=async()=>{
-  const lignes=$("liste").value.split("\\n").map(l=>l.trim()).filter(Boolean),prompt=$("prompt").value.trim();
-  if(!$("user").value||!$("key").value||!lignes.length){$("etat").textContent="Remplis le username, la clé et la liste.";return}
-  $("go").disabled=true;gardes=[];$("res").textContent="";$("recu").textContent="";
-  const cfg={user:$("user").value.trim(),key:$("key").value.trim(),node:$("node").value,mode:$("mode").value};
-  const rapports=[],cases=[];let suivant=0,fini=0,stop="";
-  lignes.forEach((l,i)=>{const tr=$("res").insertRow();cases[i]=[0,1,2].map(()=>tr.insertCell());cases[i][0].textContent="Proxy "+(i+1)});
-  const travail=async()=>{
-    while(suivant<lignes.length&&!stop){
-      const i=suivant++,r=await post("/check",{...cfg,ligne:lignes[i]});
-      if(r.erreur){cases[i][1].textContent="erreur";cases[i][2].textContent=r.erreur;if(/Scamalytics HTTP 401|credits/.test(r.erreur))stop=r.erreur}
-      else{rapports.push({n:i+1,alertes:r.alertes,...r.rapport});cases[i][0].textContent+=" : "+r.proxy;cases[i][1].textContent=r.alertes.length?"alertes":"aucune alerte";
-        cases[i][2].textContent=(r.alertes.join(", ")||"rien trouvé")+" | "+Object.entries(r.rapport).map(([k,v])=>k+" : "+(v??"inconnu")).join(", ")}
-      $("etat").textContent=`${++fini} sur ${lignes.length} testés…`;
-    }
-  };
-  await Promise.all([1,2,3,4,5].map(travail));
-  rapports.sort((a,b)=>a.n-b.n);
-  let ok=rapports.map(r=>r.n),doute=0,panne=stop;
-  if(prompt){
-    ok=[];
-    for(let d=0;d<rapports.length;d+=50){
-      $("etat").textContent="L'IA lit les rapports…";
-      const paquet=rapports.slice(d,d+50),t=await post("/trier",{prompt,rows:paquet});
-      if(t.erreur)panne=t.erreur;else $("recu").textContent+=t.recu+"\\n\\n";
-      for(const r of paquet){
-        const a=t.avis?.find(x=>x.n===r.n),v=a?.ok===true?"gardé":a?.ok===false?"retiré":"à vérifier";
-        if(v==="gardé")ok.push(r.n);if(v==="à vérifier")doute++;
-        cases[r.n-1][1].textContent=v;
-        cases[r.n-1][2].textContent=(a?.raison||"pas d'avis de l'IA")+" | "+cases[r.n-1][2].textContent;
-      }
-    }
-  }
-  gardes=ok.map(n=>lignes[n-1]);
-  $("etat").textContent=`${panne?"Problème : "+panne+". ":""}${gardes.length} gardé(s), ${doute} à vérifier.`;$("go").disabled=false;
-};
-$("copie").onclick=()=>navigator.clipboard.writeText(gardes.join("\\n")).then(()=>$("etat").textContent=`${gardes.length} proxy(s) copié(s).`);
+let rows=[];const $=x=>document.getElementById(x);
+function dl(name,data,type){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
+$('go').onclick=async()=>{let lines=$('lines').value.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean);if(!lines.length||!$('u').value||!$('k').value){$('status').textContent='Ajoute les proxies et les identifiants Scamalytics.';return}rows=[];$('go').disabled=true;
+for(let i=0;i<lines.length;i++){$('status').textContent='Analyse '+(i+1)+'/'+lines.length;try{let r=await fetch('/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line:lines[i],protocol:$('proto').value,default_port:$('port').value,scamalytics_username:$('u').value,scamalytics_key:$('k').value,node:$('node').value,test_mode:$('test').value==='1'})});let d=await r.json();if(!r.ok)throw Error(d.error);rows.push({number:i+1,...d.report})}catch(e){rows.push({number:i+1,error:e.message,diagnostic:'Erreur'})}}
+$('out').textContent=JSON.stringify(rows,null,2);$('status').textContent='Terminé : '+rows.length+' proxy(s).';$('json').disabled=$('csv').disabled=false;$('go').disabled=false};
+$('json').onclick=()=>dl('proxy-diagnostics.json',JSON.stringify(rows,null,2),'application/json');
+$('csv').onclick=()=>{let keys=[...new Set(rows.flatMap(x=>Object.keys(x)))],q=x=>'"'+String(x??'').replaceAll('"','""')+'"';dl('proxy-diagnostics.csv',[keys.map(q).join(','),...rows.map(r=>keys.map(k=>q(typeof r[k]==='object'?JSON.stringify(r[k]):r[k])).join(','))].join('\\n'),'text/csv')};
 </script></html>"""
 
-class App(BaseHTTPRequestHandler):
-    def envoyer(self, corps, type_, code=200):
-        self.send_response(code)
-        self.send_header("Content-Type", type_ + "; charset=utf-8")
-        self.end_headers()
-        self.wfile.write(corps.encode())
-
-    def autorise(self):
-        try:
-            mdp = base64.b64decode(self.headers.get("Authorization", "")[6:]).split(b":", 1)[1]
-        except Exception:
-            mdp = b""
-        if hmac.compare_digest(mdp, MDP.encode()):
-            return True
-        self.send_response(401)
-        self.send_header("WWW-Authenticate", 'Basic realm="verif", charset="UTF-8"')
-        self.end_headers()
-        return False
-
-    def do_GET(self):
-        if self.autorise():
-            self.envoyer(PAGE, "text/html")
-
-    def do_POST(self):
-        if not self.autorise():
-            return
-        if self.headers.get("Content-Type") != "application/json":
-            return self.envoyer("{}", "application/json", 403)
-        try:
-            cfg = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            rep = trier(cfg) if self.path == "/trier" else verifier(cfg)
-        except Exception as e:
-            rep = {"erreur": str(e)}
-        self.envoyer(json.dumps(rep), "application/json")
-
-    def log_message(self, *args):
-        pass
-
-if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", PORT), App).serve_forever()
+if __name__=="__main__":
+    if not APP_PASSWORD: print("AVERTISSEMENT : définis APP_PASSWORD avant d'exposer le serveur sur Internet.")
+    ThreadingHTTPServer(("0.0.0.0",PORT),Handler).serve_forever()
