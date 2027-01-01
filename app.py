@@ -862,7 +862,7 @@ details{margin-top:10px}summary{cursor:pointer;color:#e5b35d}
 <div id="summary" class="muted">Aucun test effectué.</div>
 <div class="table-wrap">
 <table><thead><tr>
-<th>#</th><th>IP de sortie</th><th>Score</th><th>Risque</th><th>Pays / ville</th><th>Latence moyenne</th><th>Diagnostic</th><th>Signaux de risque</th>
+<th>#</th><th>IP de sortie</th><th>Score</th><th>Risque</th><th>Pays / ville</th><th>Latence moyenne</th><th>Diagnostic</th><th>Signaux de risque</th><th>Indicateurs réseau</th><th>Couverture des données</th>
 </tr></thead><tbody id="results"></tbody></table>
 </div>
 <details><summary>Voir les rapports JSON complets et les sources brutes</summary><pre id="raw"></pre></details>
@@ -906,6 +906,16 @@ function download(name,data,type){
  setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 function display(value){return value===null||value===undefined||value===""?"—":String(value)}
+function coverageText(summary){
+ if(!summary)return "Inventaire indisponible";
+ const statuses=summary.by_status||{};
+ return (summary.documented_fields_total??"?")+" champs documentés · "+
+  (statuses.value_returned||0)+" valeurs · "+
+  (statuses.returned_true||0)+" vrais · "+
+  (statuses.returned_false||0)+" faux · "+
+  (statuses.premium_locked||0)+" Premium verrouillés · "+
+  (statuses.missing_from_response||0)+" absents";
+}
 function addCell(row,value,css=""){
  const td=document.createElement("td");td.textContent=value;if(css)td.className=css;row.appendChild(td);
 }
@@ -923,8 +933,10 @@ function renderRow(index,report){
   [report.country,report.city].filter(Boolean).join(" / ")||"—",
   report.latency_avg_ms===undefined?"—":report.latency_avg_ms+" ms",
   diagnostic,
-  signalText
- ].forEach((value,i)=>addCell(tr,String(value),(i===6||i===7)&&isError?"bad":i===6?css:""));
+  signalText,
+  isError?"Non évalué — erreur":((report.network_signals||[]).join("; ")||"Aucun indicateur réseau déclaré"),
+  isError?"Non évaluée":coverageText(report.field_inventory_summary)
+ ].forEach((value,i)=>addCell(tr,String(value),(i===6||i===7||i===8)&&isError?"bad":i===6?css:""));
  $("results").appendChild(tr);
 }
 $("run").onclick=async()=>{
