@@ -181,6 +181,10 @@ class ScamalyticsMappingTests(unittest.TestCase):
         expected_sources = set(app.SCAMALYTICS_SCHEMA["external_datasources"])
         self.assertEqual(set(result["field_inventory"]["external_datasources"]), expected_sources)
         self.assertEqual(len(expected_sources), 13)
+        self.assertEqual(
+            result["field_inventory"]["scamalytics"]["scamalytics_proxy.is_resproxy"]["tier"],
+            "Essential",
+        )
 
         inventory = result["field_inventory"]["external_datasources"]
         self.assertEqual(inventory["dbip"]["isp_name"]["status"], "premium_locked")
