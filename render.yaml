@@ -10,9 +10,5 @@ services:
         value: 0.0.0.0
       - key: APP_PASSWORD
         sync: false
-      - key: SCAMALYTICS_USERNAME
-        sync: false
-      - key: SCAMALYTICS_API_KEY
-        sync: false
       - key: SCAMALYTICS_NODE
         value: api12
