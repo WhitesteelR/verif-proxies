@@ -196,6 +196,8 @@ class ScamalyticsMappingTests(unittest.TestCase):
 
 
 class DiagnosticFlowTests(unittest.TestCase):
+    @patch("app.SCAMALYTICS_USERNAME", "test-user")
+    @patch("app.SCAMALYTICS_API_KEY", "test-key")
     @patch("app.api_json")
     @patch("app.get_exit_ip")
     def test_checks_each_distinct_exit_ip_and_sets_test_parameter(self, mock_exit, mock_api):
@@ -212,9 +214,6 @@ class DiagnosticFlowTests(unittest.TestCase):
             "line": "user:secret@proxy.example.com:8080",
             "protocol": "http",
             "attempts": 3,
-            "scamalytics_username": "test-user",
-            "scamalytics_key": "test-key",
-            "node": "api12",
             "test_mode": True,
         })
         self.assertEqual(result["exit_ips_observed"], ["198.51.100.10", "198.51.100.11"])
