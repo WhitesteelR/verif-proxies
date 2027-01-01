@@ -19,6 +19,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 HOST = os.getenv("HOST", "127.0.0.1")
 PORT = int(os.getenv("PORT", "8765"))
 APP_PASSWORD = os.getenv("APP_PASSWORD", "")
+SCAMALYTICS_USERNAME = os.getenv("SCAMALYTICS_USERNAME", "").strip()
+SCAMALYTICS_API_KEY = os.getenv("SCAMALYTICS_API_KEY", "").strip()
+SCAMALYTICS_NODE = os.getenv("SCAMALYTICS_NODE", "api12").strip()
 ECHO_HOST = "api.ipify.org"
 MAX_REQUEST_BYTES = 100_000
 
@@ -433,14 +436,16 @@ def diagnose(config):
     unique_ips = list(dict.fromkeys(item["ip"] for item in attempts))
     scamalytics_results = []
     api_errors = []
-    api_username = (config.get("scamalytics_username") or "").strip()
-    api_key = (config.get("scamalytics_key") or "").strip()
+    # Les identifiants sont lus exclusivement dans l'environnement serveur.
+    # Ils ne sont jamais envoyés par le navigateur dans /check.
+    api_username = SCAMALYTICS_USERNAME
+    api_key = SCAMALYTICS_API_KEY
     if not api_username or not api_key:
-        raise ValueError("Username et clé API Scamalytics obligatoires")
+        raise ValueError("Configure SCAMALYTICS_USERNAME et SCAMALYTICS_API_KEY dans les variables d'environnement du serveur.")
 
-    node = config.get("node", "api12")
+    node = SCAMALYTICS_NODE
     if node not in ("api11", "api12"):
-        raise ValueError("Nœud Scamalytics invalide")
+        raise ValueError("SCAMALYTICS_NODE doit être api11 ou api12.")
     test_mode = bool(config.get("test_mode"))
 
     # Chaque adresse distincte observée est vérifiée. Chaque lookup live réussi
@@ -552,12 +557,10 @@ details{margin-top:10px}summary{cursor:pointer;color:#e5b35d}
 <div class="panel">
 <h2>Configuration Scamalytics</h2>
 <div class="grid">
-<label>Username Scamalytics<input id="apiuser" autocomplete="off" spellcheck="false"></label>
-<label>Clé API Scamalytics<input id="apikey" type="password" autocomplete="off"></label>
-<label>Nœud API<select id="node"><option value="api12">Europe — api12</option><option value="api11">États-Unis — api11</option></select></label>
 <label>Mode API<select id="testmode"><option value="test">Test — sans crédit, quota limité</option><option value="live">Live — consomme des crédits</option></select></label>
+<div class="note">Le username, la clé API et le nœud Scamalytics sont configurés côté serveur. La clé ne transite jamais par le navigateur. Le nœud doit correspondre à celui associé au compte Scamalytics.</div>
 </div>
-<p class="note">Le compte Scamalytics est lié au nœud choisi lors de l'inscription. Le mode test est soumis aux limites de fair use de Scamalytics. La clé est envoyée au backend, jamais inscrite dans le code source de la page.</p>
+<p class="muted">Variables serveur requises : SCAMALYTICS_USERNAME, SCAMALYTICS_API_KEY et SCAMALYTICS_NODE (api12 pour l'Europe ou api11 pour les États-Unis). Le mode test est soumis aux limites de fair use de Scamalytics.</p>
 </div>
 <div class="panel">
 <h2>Proxies à tester</h2>
@@ -616,9 +619,7 @@ function renderRow(index,report){
 }
 $("run").onclick=async()=>{
  const lines=$("proxies").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
- const username=$("apiuser").value.trim();
- const key=$("apikey").value.trim();
- if(!lines.length||!username||!key){$("status").textContent="Ajoute une liste de proxies, le username et la clé API Scamalytics.";return;}
+ if(!lines.length){$("status").textContent="Ajoute une liste de proxies.";return;}
  if(lines.length>5000){$("status").textContent="Maximum autorisé : 5 000 lignes par lancement.";return;}
  reports=[];$("results").textContent="";$("raw").textContent="";$("summary").textContent="";
  $("run").disabled=true;$("json").disabled=$("csv").disabled=$("txt").disabled=true;
@@ -628,8 +629,7 @@ $("run").onclick=async()=>{
   try{
    const response=await fetch("/check",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
     line:lines[i],protocol:$("protocol").value,default_port:$("defaultport").value.trim(),
-    attempts:Number($("attempts").value),scamalytics_username:username,scamalytics_key:key,
-    node:$("node").value,test_mode:$("testmode").value==="test"
+    attempts:Number($("attempts").value),test_mode:$("testmode").value==="test"
    })});
    const body=await response.json();
    if(!response.ok||body.error)throw new Error(body.error||("Erreur HTTP "+response.status));
