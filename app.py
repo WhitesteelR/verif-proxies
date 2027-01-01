@@ -308,12 +308,29 @@ def diagnose(config, api_credentials=None):
     test_mode = bool(config.get("test_mode"))
     if test_mode:
         query["test"] = "1"
-    url = (
-        f"https://{node}.scamalytics.com/v3/"
-        f"{urllib.parse.quote(api_username, safe='')}?"
-        f"{urllib.parse.urlencode(query)}"
-    )
-    upstream = api_raw_response(url)
+    username_path = urllib.parse.quote(api_username, safe="")
+    nodes_to_try = [node]
+    node_attempts = []
+
+    for candidate_node in nodes_to_try:
+        url = (
+            f"https://{candidate_node}.scamalytics.com/v3/"
+            f"{username_path}?{urllib.parse.urlencode(query)}"
+        )
+        upstream = api_raw_response(url)
+        node_attempts.append({
+            "node": candidate_node,
+            "http_status": upstream["http_status"],
+        })
+
+        # The account is tied to one Scamalytics node. A 404 on the selected
+        # node can mean the account belongs to the other official node.
+        # Retry once on that other node; 401/400/500 are returned untouched.
+        if upstream["http_status"] == 404 and len(nodes_to_try) == 1:
+            alternate_node = "api11" if candidate_node == "api12" else "api12"
+            nodes_to_try.append(alternate_node)
+            continue
+        break
 
     return {
         "proxy_endpoint": f"{host}:{port}",
@@ -321,6 +338,8 @@ def diagnose(config, api_credentials=None):
         "exit_ip": output_ip,
         "connection_latency_ms": latency_ms,
         "test_mode": test_mode,
+        "scamalytics_node_used": node_attempts[-1]["node"],
+        "scamalytics_node_attempts": node_attempts,
         "scamalytics_http_status": upstream["http_status"],
         "scamalytics_content_type": upstream["content_type"],
         # This is the response body as Scamalytics sent it; no normalization,
