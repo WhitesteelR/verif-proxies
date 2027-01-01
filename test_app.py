@@ -1,3 +1,4 @@
+import base64
 import csv
 import io
 import json
@@ -256,6 +257,24 @@ class HTTPHandlerTests(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as error:
                     urllib.request.urlopen(base + "/", timeout=3)
                 self.assertEqual(error.exception.code, 401)
+
+                token = base64.b64encode(b"admin:test-password").decode("ascii")
+                authenticated = urllib.request.Request(
+                    base + "/?from=browser",
+                    headers={"Authorization": "Basic " + token},
+                )
+                with urllib.request.urlopen(authenticated, timeout=3) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertIn("text/html", response.headers.get("Content-Type", ""))
+                    self.assertIn(b"Diagnostic de proxies", response.read())
+
+                alternate_entry = urllib.request.Request(
+                    base + "/index.html/",
+                    headers={"Authorization": "Basic " + token},
+                )
+                with urllib.request.urlopen(alternate_entry, timeout=3) as response:
+                    self.assertEqual(response.status, 200)
+                    self.assertIn(b"Diagnostic de proxies", response.read())
             finally:
                 server.shutdown()
                 server.server_close()
