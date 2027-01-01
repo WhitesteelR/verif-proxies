@@ -163,8 +163,8 @@ class ScamalyticsMappingTests(unittest.TestCase):
         self.assertEqual(result["risque"], "low")
         self.assertEqual(result["isp_score"], 12)
         self.assertIsNone(result["isp"])
-        self.assertIsNone(result["sources"]["dbip"]["isp_name"])
-        self.assertIsNone(result["sources"]["ip2proxy"]["proxy_type"])
+        self.assertEqual(result["sources"]["dbip"]["isp_name"], "PREMIUM FIELD - upgrade to view")
+        self.assertEqual(result["sources"]["ip2proxy"]["proxy_type"], "PREMIUM FIELD - upgrade to view")
         self.assertEqual(result["country"], "United States")
         self.assertEqual(result["sources"]["ipinfo"]["ip_range_from"], "35.206.32.0")
         # La réponse originale conserve les placeholders et toutes les métadonnées.
@@ -173,6 +173,37 @@ class ScamalyticsMappingTests(unittest.TestCase):
             "PREMIUM FIELD - upgrade to view",
         )
         self.assertEqual(result["raw_response"]["external_datasources"]["firehol"]["is_proxy"], True)
+
+    def test_all_documented_v32_sources_and_field_statuses_are_in_inventory(self):
+        source = essential_response()
+        result = app.normalize_scamalytics_response("35.206.88.200", source)
+
+        expected_sources = set(app.SCAMALYTICS_SCHEMA["external_datasources"])
+        self.assertEqual(set(result["field_inventory"]["external_datasources"]), expected_sources)
+        self.assertEqual(len(expected_sources), 13)
+
+        inventory = result["field_inventory"]["external_datasources"]
+        self.assertEqual(inventory["dbip"]["isp_name"]["status"], "premium_locked")
+        self.assertEqual(inventory["ip2proxy"]["proxy_type"]["status"], "premium_locked")
+        self.assertEqual(inventory["ip2proxy_lite"]["ip_blacklisted"]["status"], "returned_false")
+        self.assertEqual(inventory["firehol"]["is_proxy"]["status"], "returned_true")
+        self.assertEqual(inventory["amazon_aws"]["data"]["status"], "empty_array")
+        self.assertEqual(inventory["apple_icloud_private_relay"]["data.city"]["status"], "empty_string")
+        self.assertIn("external_datasources.dbip.isp_name", result["field_inventory_summary"]["premium_locked_fields"])
+        self.assertEqual(result["sources"], source["external_datasources"])
+        self.assertEqual(result["scamalytics"], source["scamalytics"])
+        self.assertEqual(result["raw_response"], source)
+
+    def test_inventory_marks_documented_fields_absent_from_response(self):
+        source = essential_response()
+        del source["external_datasources"]["firehol"]["ip_blacklisted_30"]
+        result = app.normalize_scamalytics_response("35.206.88.200", source)
+        entry = result["field_inventory"]["external_datasources"]["firehol"]["ip_blacklisted_30"]
+        self.assertEqual(entry["status"], "missing_from_response")
+        self.assertIn(
+            "external_datasources.firehol.ip_blacklisted_30",
+            result["field_inventory_summary"]["missing_fields"],
+        )
 
     def test_blacklist_flags_are_risk_signals(self):
         result = app.normalize_scamalytics_response("35.206.88.200", essential_response())
