@@ -379,27 +379,25 @@ PAGE = r"""<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Diagnostic de proxies — Scamalytics v3</title>
+<title>Scamalytics — réponses brutes</title>
 <style>
 :root{color-scheme:dark;--bg:#15181d;--panel:#20252d;--line:#3a424e;--muted:#aeb8c6;--accent:#e5a13b}
-*{box-sizing:border-box}body{background:var(--bg);color:#eef1f5;font:15px system-ui,sans-serif;max-width:1180px;margin:auto;padding:22px}
-h1{font-size:25px;margin-bottom:6px}h2{font-size:18px;margin:0 0 12px}.muted,small{color:var(--muted)}
-.panel{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:16px;margin:14px 0}
+*{box-sizing:border-box}
+body{background:var(--bg);color:#eef1f5;font:15px system-ui,sans-serif;max-width:980px;margin:auto;padding:22px}
+h1{font-size:25px;margin-bottom:6px}h2{font-size:18px;margin:0 0 12px}
+.muted,small{color:var(--muted)}
+.panel,.result{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:16px;margin:14px 0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px}
 label{display:block;font-weight:600;color:#dce2e9}
 input,textarea,select{display:block;width:100%;margin-top:7px;background:#14171c;color:#fff;border:1px solid #525c6a;border-radius:7px;padding:10px;font:14px ui-monospace,monospace}
 textarea{min-height:145px;resize:vertical}
 button{background:var(--accent);color:#17191d;border:0;border-radius:7px;padding:10px 15px;font-weight:750;cursor:pointer;margin:8px 7px 0 0}
-button.secondary{background:#37414e;color:#eef1f5}button:disabled{opacity:.45;cursor:not-allowed}
+button.secondary{background:#37414e;color:#eef1f5}
+button:disabled{opacity:.45;cursor:not-allowed}
 .status{padding:10px;border-radius:8px;background:#171b21;margin-top:12px;color:#dce2e9}
-.table-wrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:880px;font-size:13px}
-th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--accent);font-weight:700}td{overflow-wrap:anywhere}
-.good{color:#88d6a5}.warn{color:#f2c36e}.bad{color:#ff9292}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:520px;overflow:auto}
-details{margin-top:10px}summary{cursor:pointer;color:#e5b35d}
-.note{border-left:3px solid var(--accent);padding:8px 12px;background:#181c22;color:#c5cdd7;margin:12px 0}
-@media(max-width:600px){body{padding:12px}.panel{padding:12px}h1{font-size:21px}}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;max-height:620px;overflow:auto;background:#14171c;padding:12px;border-radius:7px}
+.result h3{margin:0 0 8px;font-size:15px}
+.result-meta{color:var(--muted);font-size:13px;margin-bottom:10px;overflow-wrap:anywhere}
 .credential-overlay{position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;padding:18px;background:rgba(5,8,12,.88);backdrop-filter:blur(5px)}
 .credential-overlay[hidden]{display:none}
 .credential-card{width:min(100%,520px);background:#20252d;border:1px solid #596575;border-radius:14px;padding:24px;box-shadow:0 20px 70px rgba(0,0,0,.55)}
@@ -408,63 +406,67 @@ details{margin-top:10px}summary{cursor:pointer;color:#e5b35d}
 .credential-card label{margin-top:14px}
 .credential-card button{width:100%;margin-top:18px}
 .credential-status{min-height:22px;color:#ffb6a9!important;font-size:13px}
+@media(max-width:600px){body{padding:12px}.panel,.result{padding:12px}h1{font-size:21px}}
 </style>
 </head>
 <body>
 <div class="credential-overlay" id="credentialGate" role="dialog" aria-modal="true" aria-labelledby="credentialTitle">
  <div class="credential-card">
-  <h2 id="credentialTitle">Configuration Scamalytics obligatoire</h2>
-  <p>Avant d'utiliser le diagnostic, renseigne ton username et ta clé API Scamalytics. Ils seront transmis au serveur via HTTPS puis gardés uniquement en mémoire pendant 8 heures (ou jusqu'au redémarrage du service).</p>
+  <h2 id="credentialTitle">Identifiants Scamalytics</h2>
+  <p>Entre ton username, ta clé API et le nœud associé à ton compte. Les identifiants sont gardés uniquement en mémoire côté serveur pendant 8 heures maximum, ou jusqu'au redémarrage du service.</p>
   <form id="credentialForm" autocomplete="off">
    <label>Username Scamalytics<input id="scamUsername" name="username" autocomplete="off" required maxlength="200" spellcheck="false"></label>
    <label>Clé API Scamalytics<input id="scamApiKey" name="api_key" type="password" autocomplete="new-password" required maxlength="500"></label>
    <label>Nœud associé à ton compte<select id="scamNode" name="node"><option value="api12">Europe — api12</option><option value="api11">États-Unis — api11</option></select></label>
-   <p class="muted">La clé n'est pas enregistrée dans le navigateur, GitHub ou les variables Render. Cette fenêtre réapparaît à chaque ouverture du site.</p>
-   <button id="saveCredentials" type="submit">Valider et ouvrir le diagnostic</button>
+   <p class="muted">La clé n'est pas enregistrée dans le navigateur, GitHub ou les variables Render. Cette fenêtre réapparaît à chaque nouvelle ouverture du site.</p>
+   <button id="saveCredentials" type="submit">Valider</button>
    <p class="credential-status" id="credentialStatus" role="status"></p>
   </form>
  </div>
 </div>
-<h1>Diagnostic de proxies</h1>
-<p class="muted">Vérification de connectivité, IP de sortie et enrichissement Scamalytics IP Fraud Risk API v3. Aucun service d'IA externe.</p>
+
+<h1>Interrogation Scamalytics</h1>
+<p class="muted">Le site récupère l'IP de sortie de chaque proxy, interroge Scamalytics et affiche le corps de réponse original. Aucun score maison, aucune interprétation ni modification des champs renvoyés.</p>
+
 <div class="panel">
-<h2>Mode de consultation Scamalytics</h2>
-<div class="grid">
-<label>Mode API<select id="testmode"><option value="test">Test — sans crédit, quota limité</option><option value="live">Live — consomme des crédits</option></select></label>
-<div class="note">Le username, la clé et le nœud sont demandés dans la fenêtre qui s'ouvre à chaque visite. Ils sont conservés uniquement en mémoire côté serveur pendant 8 heures.</div>
+ <div class="grid">
+  <label>Mode API
+   <select id="testmode">
+    <option value="test">Test — quota de test Scamalytics</option>
+    <option value="live">Live — consomme des crédits</option>
+   </select>
+  </label>
+  <label>Protocole proxy
+   <select id="protocol"><option value="http">HTTP</option><option value="socks5">SOCKS5</option></select>
+  </label>
+  <label>Port par défaut — facultatif
+   <input id="defaultport" inputmode="numeric" placeholder="Vide = port requis dans chaque ligne">
+  </label>
+ </div>
+ <label>Liste de proxies — une ligne par proxy
+  <textarea id="proxies" placeholder="username:password@host:port&#10;host:port:username:password"></textarea>
+ </label>
+ <p class="muted">Une ligne = une connexion au proxy, une IP de sortie observée et une requête Scamalytics. Les identifiants des proxies ne sont pas inclus dans le fichier de résultat.</p>
+ <button id="run">Interroger Scamalytics</button>
+ <button class="secondary" id="save" disabled>Enregistrer les réponses brutes (JSON)</button>
+ <div class="status" id="status" role="status">En attente.</div>
 </div>
-<p class="muted">Le mode Test utilise le paramètre test=1 et reste soumis au quota de fair use de Scamalytics.</p>
-</div>
+
 <div class="panel">
-<h2>Proxies à tester</h2>
-<div class="grid">
-<label>Protocole<select id="protocol"><option value="http">HTTP</option><option value="socks5">SOCKS5</option></select></label>
-<label>Port par défaut — facultatif<input id="defaultport" inputmode="numeric" placeholder="Vide = port requis dans chaque ligne"></label>
-<label>Nombre de tests de connexion<select id="attempts"><option value="1">1 tentative — moins de crédits</option><option value="3" selected>3 tentatives — vérifier la stabilité</option><option value="5">5 tentatives — test renforcé</option></select></label>
+ <h2>Réponses API brutes</h2>
+ <p class="muted">Chaque bloc ci-dessous affiche le corps reçu de Scamalytics. Le fichier JSON conserve aussi ce corps dans le champ scamalytics_raw_body, sans le réécrire.</p>
+ <div id="results"></div>
+ <details>
+  <summary>Voir le fichier JSON complet avant enregistrement</summary>
+  <pre id="raw"></pre>
+ </details>
 </div>
-<label>Liste de proxies — une ligne par proxy
-<textarea id="proxies" placeholder="username:password@host:port&#10;host:port:username:password"></textarea></label>
-<p class="muted">Formats acceptés : username:password@host:port · host:port@username:password · host:port:username:password. Les identifiants ne figurent pas dans les rapports exportés.</p>
-<button id="run">Lancer les diagnostics</button>
-<button class="secondary" id="json" disabled>Exporter JSON</button>
-<button class="secondary" id="csv" disabled>Exporter CSV</button>
-<button class="secondary" id="txt" disabled>Exporter TXT</button>
-<div class="status" id="status" role="status">En attente.</div>
-</div>
-<div class="panel">
-<h2>Résultats</h2>
-<div id="summary" class="muted">Aucun test effectué.</div>
-<div class="table-wrap">
-<table><thead><tr>
-<th>#</th><th>IP de sortie</th><th>Score</th><th>Risque</th><th>Pays / ville</th><th>Latence moyenne</th><th>Diagnostic</th><th>Signaux de risque</th><th>Indicateurs réseau</th><th>Couverture des données</th>
-</tr></thead><tbody id="results"></tbody></table>
-</div>
-<details><summary>Voir les rapports JSON complets et les sources brutes</summary><pre id="raw"></pre></details>
-</div>
+
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
 let reports=[];
+
 $("credentialForm").addEventListener("submit",async event=>{
  event.preventDefault();
  const username=$("scamUsername").value.trim();
@@ -475,7 +477,7 @@ $("credentialForm").addEventListener("submit",async event=>{
  submit.disabled=true;
  $("credentialStatus").textContent="Configuration en cours…";
  try{
-  const response=await fetch("/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username,api_key:apiKey,node})});
+  const response=await fetch("/configure",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username:username,api_key:apiKey,node:node})});
   const body=await response.json();
   if(!response.ok||body.error)throw new Error(body.error||("Erreur HTTP "+response.status));
   $("scamUsername").value="";
@@ -488,96 +490,96 @@ $("credentialForm").addEventListener("submit",async event=>{
   submit.disabled=false;
  }
 });
+
 function showCredentialGate(message){
  $("credentialGate").hidden=false;
  $("credentialStatus").textContent=message||"";
  $("scamUsername").focus();
 }
+
 function download(name,data,type){
- const blob=new Blob([data],{type});
+ const blob=new Blob([data],{type:type});
  const url=URL.createObjectURL(blob);
- const a=document.createElement("a");a.href=url;a.download=name;a.click();
+ const a=document.createElement("a");
+ a.href=url;
+ a.download=name;
+ a.click();
  setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-function display(value){return value===null||value===undefined||value===""?"—":String(value)}
-function coverageText(summary){
- if(!summary)return "Inventaire indisponible";
- const statuses=summary.by_status||{};
- return (summary.documented_fields_total??"?")+" champs documentés · "+
-  (statuses.value_returned||0)+" valeurs · "+
-  (statuses.returned_true||0)+" vrais · "+
-  (statuses.returned_false||0)+" faux · "+
-  (statuses.premium_locked||0)+" Premium verrouillés · "+
-  (statuses.missing_from_response||0)+" absents";
+
+function renderResult(index,item){
+ const card=document.createElement("section");
+ card.className="result";
+ const heading=document.createElement("h3");
+ heading.textContent="Résultat "+index+" — "+(item.exit_ip||"IP indisponible");
+ card.appendChild(heading);
+
+ const meta=document.createElement("div");
+ meta.className="result-meta";
+ if(item.error){
+  meta.textContent="Erreur : "+item.error;
+ }else{
+  meta.textContent=(item.proxy_endpoint||"Proxy")+" · "+(item.protocol||"")+" · HTTP Scamalytics "+(item.scamalytics_http_status??"inconnu")+" · "+(item.connection_latency_ms??"—")+" ms";
+ }
+ card.appendChild(meta);
+
+ const body=document.createElement("pre");
+ body.textContent=item.scamalytics_raw_body!==undefined?item.scamalytics_raw_body:(item.error||"Aucun corps de réponse reçu.");
+ card.appendChild(body);
+ $("results").appendChild(card);
 }
-function addCell(row,value,css=""){
- const td=document.createElement("td");td.textContent=value;if(css)td.className=css;row.appendChild(td);
-}
-function renderRow(index,report){
- const tr=document.createElement("tr");
- const isError=Boolean(report.error)||report.diagnostic==="Erreur";
- const ips=(report.exit_ips_observed||[]).join(", ");
- const riskSignals=(report.risk_signals||[]).join("; ");
- const risk=report.risque||"—";
- const css=isError?"bad":report.diagnostic==="À examiner"?"bad":report.diagnostic==="Aucun signal de risque majeur identifié dans les données reçues"?"good":"warn";
- const diagnostic=isError?"Erreur — "+(report.error||"diagnostic impossible"):report.diagnostic||"Erreur";
- const signalText=isError?"Non évalué — "+(report.error||"diagnostic impossible"):(riskSignals||"Aucun signal de risque déclaré dans les données reçues");
- [
-  index+1,ips||"—",display(report.score),risk,
-  [report.country,report.city].filter(Boolean).join(" / ")||"—",
-  report.latency_avg_ms===undefined?"—":report.latency_avg_ms+" ms",
-  diagnostic,
-  signalText,
-  isError?"Non évalué — erreur":((report.network_signals||[]).join("; ")||"Aucun indicateur réseau déclaré"),
-  isError?"Non évaluée":coverageText(report.field_inventory_summary)
- ].forEach((value,i)=>addCell(tr,String(value),(i===6||i===7||i===8)&&isError?"bad":i===6?css:""));
- $("results").appendChild(tr);
-}
+
 $("run").onclick=async()=>{
  const lines=$("proxies").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
  if(!lines.length){$("status").textContent="Ajoute une liste de proxies.";return;}
  if(lines.length>5000){$("status").textContent="Maximum autorisé : 5 000 lignes par lancement.";return;}
- reports=[];$("results").textContent="";$("raw").textContent="";$("summary").textContent="";
- $("run").disabled=true;$("json").disabled=$("csv").disabled=$("txt").disabled=true;
- let errors=0,review=0,lookups=0;
+
+ reports=[];
+ $("results").textContent="";
+ $("raw").textContent="";
+ $("save").disabled=true;
+ $("run").disabled=true;
+
+ let errors=0;
  for(let i=0;i<lines.length;i++){
-  $("status").textContent="Analyse "+(i+1)+"/"+lines.length+" — "+Math.round((i/lines.length)*100)+" %";
+  $("status").textContent="Requête "+(i+1)+"/"+lines.length+"…";
   try{
    const response=await fetch("/check",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({
-    line:lines[i],protocol:$("protocol").value,default_port:$("defaultport").value.trim(),
-    attempts:Number($("attempts").value),test_mode:$("testmode").value==="test"
+    line:lines[i],
+    protocol:$("protocol").value,
+    default_port:$("defaultport").value.trim(),
+    test_mode:$("testmode").value==="test"
    })});
    const body=await response.json();
-   if(response.status===401&&body.error==="Session Scamalytics absente ou expirée. Renseigne à nouveau tes identifiants."){showCredentialGate(body.error);throw new Error(body.error);}
+   if(response.status===401&&body.error&&body.error.indexOf("Session Scamalytics")>=0){
+    showCredentialGate(body.error);
+    throw new Error(body.error);
+   }
    if(!response.ok||body.error)throw new Error(body.error||("Erreur HTTP "+response.status));
-   const report=body.report;reports.push({number:i+1,...report});
-   lookups+=report.scamalytics_lookups||0;
-   if(report.diagnostic==="À examiner")review++;
-   renderRow(i,report);
+   const item={number:i+1};
+   Object.assign(item,body.report);
+   reports.push(item);
+   renderResult(i+1,item);
   }catch(error){
-   errors++;const failed={number:i+1,diagnostic:"Erreur",error:error.message};reports.push(failed);
-   renderRow(i,failed);
+   errors++;
+   const item={number:i+1,error:error.message};
+   reports.push(item);
+   renderResult(i+1,item);
   }
+  $("raw").textContent=JSON.stringify(reports,null,2);
  }
- $("raw").textContent=JSON.stringify(reports,null,2);
- $("summary").textContent="Terminés : "+reports.length+" · À examiner : "+review+" · Erreurs : "+errors+" · Consultations Scamalytics : "+lookups+".";
- $("status").textContent="Diagnostics terminés. Les rapports incluent les données sources brutes lorsqu'elles sont renvoyées par l'API.";
- $("json").disabled=$("csv").disabled=$("txt").disabled=false;$("run").disabled=false;
+ $("status").textContent="Terminé : "+reports.length+" résultat(s), "+errors+" erreur(s).";
+ $("save").disabled=reports.length===0;
+ $("run").disabled=false;
 };
-$("json").onclick=()=>download("proxy-diagnostics.json",JSON.stringify(reports,null,2),"application/json");
-$("csv").onclick=()=>{
- const fields=[...new Set(reports.flatMap(row=>Object.keys(row)))];
- const quote=value=>'"'+String(value??"").replaceAll('"','""')+'"';
- const content=[fields.map(quote).join(","),...reports.map(row=>fields.map(field=>{
-  const value=row[field];return quote(typeof value==="object"?JSON.stringify(value):value);
- }).join(","))].join("\r\n");
- download("proxy-diagnostics.csv",content,"text/csv;charset=utf-8");
+
+$("save").onclick=()=>{
+ if(!reports.length)return;
+ download("scamalytics-raw-responses.json",JSON.stringify(reports,null,2),"application/json;charset=utf-8");
 };
-$("txt").onclick=()=>download("proxy-diagnostics.txt",reports.map(row=>
- "#"+row.number+" — "+(row.diagnostic||"Erreur")+"\nIP : "+((row.exit_ips_observed||[]).join(", ")||"inconnue")+"\nScore : "+display(row.score)+" · Risque : "+display(row.risque)+"\nSignaux : "+((row.risk_signals||[]).join("; ")||"aucun")+"\nIndicateurs réseau : "+((row.network_signals||[]).join("; ")||"aucun")+"\nErreur : "+(row.error||"aucune")+"\n"
-).join("\n"),"text/plain;charset=utf-8");
 </script>
-</body></html>"""
+</body>
+</html>"""
 
 
 class Handler(BaseHTTPRequestHandler):
