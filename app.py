@@ -153,11 +153,11 @@ PAGE = """<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewp
 <script>
 let rows=[];const $=x=>document.getElementById(x);
 function dl(name,data,type){let a=document.createElement('a'),u=URL.createObjectURL(new Blob([data],{type}));a.href=u;a.download=name;a.click();URL.revokeObjectURL(u)}
-$('go').onclick=async()=>{let lines=$('lines').value.split(/\\r?\\n/).map(x=>x.trim()).filter(Boolean);if(!lines.length||!$('u').value||!$('k').value){$('status').textContent='Ajoute les proxies et les identifiants Scamalytics.';return}rows=[];$('go').disabled=true;
+$('go').onclick=async()=>{let lines=$('lines').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);if(!lines.length||!$('u').value||!$('k').value){$('status').textContent='Ajoute les proxies et les identifiants Scamalytics.';return}rows=[];$('go').disabled=true;
 for(let i=0;i<lines.length;i++){$('status').textContent='Analyse '+(i+1)+'/'+lines.length;try{let r=await fetch('/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line:lines[i],protocol:$('proto').value,default_port:$('port').value,scamalytics_username:$('u').value,scamalytics_key:$('k').value,node:$('node').value,test_mode:$('test').value==='1'})});let d=await r.json();if(!r.ok)throw Error(d.error);rows.push({number:i+1,...d.report})}catch(e){rows.push({number:i+1,error:e.message,diagnostic:'Erreur'})}}
 $('out').textContent=JSON.stringify(rows,null,2);$('status').textContent='Terminé : '+rows.length+' proxy(s).';$('json').disabled=$('csv').disabled=false;$('go').disabled=false};
 $('json').onclick=()=>dl('proxy-diagnostics.json',JSON.stringify(rows,null,2),'application/json');
-$('csv').onclick=()=>{let keys=[...new Set(rows.flatMap(x=>Object.keys(x)))],q=x=>'"'+String(x??'').replaceAll('"','""')+'"';dl('proxy-diagnostics.csv',[keys.map(q).join(','),...rows.map(r=>keys.map(k=>q(typeof r[k]==='object'?JSON.stringify(r[k]):r[k])).join(','))].join('\\n'),'text/csv')};
+$('csv').onclick=()=>{let keys=[...new Set(rows.flatMap(x=>Object.keys(x)))],q=x=>'"'+String(x??'').replaceAll('"','""')+'"';dl('proxy-diagnostics.csv',[keys.map(q).join(','),...rows.map(r=>keys.map(k=>q(typeof r[k]==='object'?JSON.stringify(r[k]):r[k])).join(','))].join('\n'),'text/csv')};
 </script></html>"""
 
 if __name__=="__main__":
