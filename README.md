@@ -9,6 +9,8 @@ Petite application web pour transmettre à Scamalytics les IP de sortie de proxi
 3. Choisir HTTP ou SOCKS5, puis le mode Test ou Live.
 4. L'application ouvre une connexion à chaque proxy pour relever son IP de sortie.
 5. Elle effectue une requête Scamalytics pour chaque ligne et affiche le corps de réponse original.
+
+Si le nœud sélectionné renvoie HTTP 404, l'application essaie automatiquement l'autre nœud officiel Scamalytics (api11/api12) une seule fois. Elle conserve le statut de chaque tentative et affiche le corps brut de la dernière réponse. Cela couvre le cas où le compte est rattaché à l'autre nœud ; si les deux renvoient 404, il faut vérifier le username exact fourni par Scamalytics.
 6. Le bouton d'enregistrement télécharge un fichier JSON contenant l'IP de sortie, le statut HTTP et le corps de réponse brut pour chaque proxy.
 
 L'application ne calcule aucun score, ne classe pas les IP, ne filtre aucun champ et n'interprète pas les données Scamalytics. Le corps reçu est conservé dans `scamalytics_raw_body`, y compris les réponses d'erreur HTTP renvoyées par Scamalytics. Les secrets API et les identifiants des proxies ne sont pas inclus dans le fichier exporté.
