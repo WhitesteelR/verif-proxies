@@ -34,7 +34,15 @@ def parse_proxy(line, default_port=""):
     """Formats : user:password@host:port, host:port@user:password,
     ou host:port:user:password. Le port peut être omis avec default_port.
     """
-    value = re.sub(r"^(https?|socks5h?)://", "", (line or "").strip(), flags=re.I)
+    value = (line or "").strip()
+    scheme_match = re.match(r"^([a-z][a-z0-9+.-]*)://", value, flags=re.I)
+    if scheme_match:
+        scheme = scheme_match.group(1).lower()
+        if scheme == "https":
+            raise ValueError("Les proxies HTTPS/TLS ne sont pas pris en charge. Choisis HTTP ou SOCKS5.")
+        if scheme not in ("http", "socks5", "socks5h"):
+            raise ValueError("Schéma proxy non pris en charge")
+        value = value[scheme_match.end():]
     if not value:
         raise ValueError("Ligne proxy vide")
 
@@ -254,8 +262,11 @@ def normalize_scamalytics_response(ip, data):
     returned_ip = scam.get("ip") or ip
     try:
         returned_ip = str(ipaddress.ip_address(returned_ip))
+        expected_ip = str(ipaddress.ip_address(ip))
     except ValueError as exc:
         raise UpstreamError("Scamalytics a renvoyé une adresse IP invalide") from exc
+    if returned_ip != expected_ip:
+        raise UpstreamError("L'API Scamalytics a renvoyé une IP différente de celle demandée")
 
     external = clean_premium_fields(data.get("external_datasources") or {})
     proxy = clean_premium_fields(scam.get("scamalytics_proxy") or {})
@@ -273,13 +284,13 @@ def normalize_scamalytics_response(ip, data):
 
     return {
         "ip": returned_ip,
-        "score": scam.get("scamalytics_score"),
+        "score": clean_premium_fields(scam.get("scamalytics_score")),
         "risque": scam.get("scamalytics_risk"),
         "scamalytics_url": scam.get("scamalytics_url"),
         "isp": isp,
         "organisation": organisation,
-        "isp_score": scam.get("scamalytics_isp_score"),
-        "isp_risk": scam.get("scamalytics_isp_risk"),
+        "isp_score": clean_premium_fields(scam.get("scamalytics_isp_score")),
+        "isp_risk": clean_premium_fields(scam.get("scamalytics_isp_risk")),
         "proxy": proxy,
         "is_datacenter": proxy.get("is_datacenter"),
         "is_vpn": proxy.get("is_vpn"),
