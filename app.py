@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Vérification Scamalytics + règles tirées d'un prompt libre (Claude Haiku via OpenRouter)."""
+"""Vérification Scamalytics, puis Claude Haiku (OpenRouter) lit les rapports et juge chaque proxy."""
 import base64, hmac, ipaddress, json, os, re, socket, struct
 import urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -60,10 +60,13 @@ def ip_sortie(host, port, user, mdp, mode):
 
 def appel(req, service):
     try:
-        with urllib.request.urlopen(req, timeout=60) as r:
+        with urllib.request.urlopen(req, timeout=120) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
         raise OSError(f"{service} HTTP {e.code} (vérifie la clé et les crédits)")
+
+def propre(v):
+    return None if str(v).startswith("PREMIUM") or v == "" else v
 
 def verifier(cfg):
     parts = cfg["ligne"].strip().split(":", 3)
@@ -81,32 +84,30 @@ def verifier(cfg):
         raise OSError(s.get("error", "erreur Scamalytics"))
     ext = data.get("external_datasources", {})
     f = s.get("scamalytics_proxy", {})
-    conn = ext.get("dbip", {}).get("connection_type")
-    return {"ip": ip, "score": s.get("scamalytics_score"),
+    mm = ext.get("maxmind_geolite2", {})
+    return {"ip": ip, "score": s.get("scamalytics_score"), "risque": s.get("scamalytics_risk"),
             "residentiel": f.get("is_resproxy"), "datacenter": f.get("is_datacenter"), "vpn": f.get("is_vpn"),
-            "connexion": None if str(conn).startswith("PREMIUM") else conn,
-            "usage": ext.get("ip2proxy_lite", {}).get("usage_type"),
-            "pays": ext.get("maxmind_geolite2", {}).get("ip_country_code")}
+            "liste_noire": s.get("is_blacklisted_external"),
+            "operateur": propre(mm.get("as_name")), "pays": propre(mm.get("ip_country_code")),
+            "connexion": propre(ext.get("dbip", {}).get("connection_type")),
+            "usage": propre(ext.get("ip2proxy_lite", {}).get("usage_type"))}
 
-CONSIGNE = """Transforme la demande de tri de proxies en JSON, sans rien d'autre. Clés, toutes facultatives :
-"exclure": liste parmi "residentiel","datacenter","vpn"
-"score_max": nombre (garder score <= score_max), "score_min": nombre
-"pays": codes ISO à garder, "pays_exclus": codes ISO à retirer
-"retirer_faux_mobiles": true (retire datacenter, vpn et connexions fixes)
-"mobiles_confirmes_seulement": true (ne garde que ceux avec un indice mobile)
-"non_compris": phrase en français sur toute partie impossible avec ces clés.
-N'ajoute aucune règle que la demande ne contient pas."""
+CONSIGNE = """Tu juges des proxies selon la demande de l'utilisateur, à partir de leurs rapports.
+null signifie inconnu : ne devine jamais un résidentiel ou un type de connexion.
+Le nom de l'opérateur peut servir d'indice (hébergeur ou opérateur télécom), dis alors que c'est un indice.
+Réponds seulement en JSON : {"avis":[{"n":numéro,"ok":true, false ou null si les données ne permettent pas de décider,"raison":"très courte, en français"}]}
+Donne exactement un avis par proxy."""
 
-def regles(cfg):
+def trier(cfg):
     cle = os.environ.get("OPENROUTER_KEY")
     if not cle:
         raise OSError("OPENROUTER_KEY absente sur Render")
-    corps = {"model": MODELE, "messages": [{"role": "system", "content": CONSIGNE},
-             {"role": "user", "content": cfg["prompt"][:2000]}]}
+    recu = "Demande : " + cfg["prompt"][:2000] + "\nRapports : " + json.dumps(cfg["rows"], ensure_ascii=False)
+    corps = {"model": MODELE, "messages": [{"role": "system", "content": CONSIGNE}, {"role": "user", "content": recu}]}
     req = urllib.request.Request("https://openrouter.ai/api/v1/chat/completions", json.dumps(corps).encode(),
                                  {"Authorization": "Bearer " + cle, "Content-Type": "application/json"})
     texte = appel(req, "OpenRouter")["choices"][0]["message"]["content"]
-    return {"regles": json.loads(re.search(r"\{.*\}", texte, re.S).group())}
+    return {"avis": json.loads(re.search(r"\{.*\}", texte, re.S).group())["avis"], "recu": recu}
 
 PAGE = """<!doctype html><html lang="fr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Vérif proxies</title>
@@ -119,7 +120,8 @@ option{background:#191815}
 button{background:#d9714a;color:#fff;border:0;border-radius:8px;padding:10px 18px;font:700 16px system-ui;margin:4px 8px 4px 0;cursor:pointer}
 #sugg{background:none;border:1px dashed #f5b32f;font-weight:400;font-size:14px;text-align:left}
 button:disabled{opacity:.5}
-div{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px;border-bottom:1px solid #444}
+div{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}td{padding:5px;border-bottom:1px solid #444;vertical-align:top}
+pre{white-space:pre-wrap;word-break:break-all;font-size:12px}
 </style>
 <h1>Vérificateur de proxies</h1>
 <label>Username Scamalytics<input id="user" autocomplete="off"></label>
@@ -130,51 +132,46 @@ div{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:14px}td{
 <label>Ton prompt<textarea id="prompt" rows="4" placeholder="Écris ce que tu veux faire avec la liste"></textarea></label>
 <button id="sugg">Suggestion : retire les faux proxies mobiles et ceux signalés comme résidentiels.</button><br>
 <button id="go">Lancer</button><button id="copie">Copier les proxies gardés</button>
-<p id="compris"></p><p id="etat" role="status"></p><div><table id="res"></table></div>
+<p id="etat" role="status"></p><div><table id="res"></table></div>
+<details><summary>Voir exactement ce que l'IA a reçu</summary><pre id="recu"></pre></details>
 <script>
 const $=id=>document.getElementById(id);let gardes=[];
 $("sugg").onclick=()=>$("prompt").value="Retire les faux proxies mobiles et ceux signalés comme résidentiels.";
 const post=async(url,data)=>{try{return await(await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(data)})).json()}catch(e){return{erreur:"le serveur ne répond pas"}}};
-const oui=v=>v===true?"oui":v===false?"non":"?";
-function juger(r,g){
-  const ex=[...(g.exclure||[])],fixe=["cable","dsl","fttx","dialup","isdn"].includes(r.connexion);
-  const mobile=String(r.usage).includes("MOB")||["wireless","cellular"].includes(r.connexion);
-  if(g.retirer_faux_mobiles){if(fixe)return"retiré";ex.push("datacenter","vpn")}
-  if(ex.some(k=>r[k]===true))return"retiré";
-  if(g.score_max!=null&&r.score>g.score_max||g.score_min!=null&&r.score<g.score_min)return"retiré";
-  if(g.pays?.length&&r.pays&&!g.pays.includes(r.pays)||g.pays_exclus?.includes(r.pays))return"retiré";
-  if(ex.some(k=>r[k]==null)||(g.pays?.length||g.pays_exclus?.length)&&!r.pays)return"à vérifier";
-  if((g.score_max!=null||g.score_min!=null)&&r.score==null)return"à vérifier";
-  if(g.mobiles_confirmes_seulement&&!mobile)return"à vérifier";
-  return"gardé";
-}
 $("go").onclick=async()=>{
   const lignes=$("liste").value.split("\\n").map(l=>l.trim()).filter(Boolean),prompt=$("prompt").value.trim();
   if(!$("user").value||!$("key").value||!lignes.length){$("etat").textContent="Remplis le username, la clé et la liste.";return}
-  $("go").disabled=true;gardes=[];$("res").textContent="";$("compris").textContent="";
-  let g={};
-  if(prompt){
-    $("etat").textContent="Lecture de ton prompt…";
-    const t=await post("/regles",{prompt});
-    if(t.erreur){$("etat").textContent=t.erreur;$("go").disabled=false;return}
-    g=t.regles;$("compris").textContent="Règles comprises : "+JSON.stringify(g);
-  }
+  $("go").disabled=true;gardes=[];$("res").textContent="";$("recu").textContent="";
   const cfg={user:$("user").value.trim(),key:$("key").value.trim(),node:$("node").value,mode:$("mode").value};
-  const ajoute=c=>{const tr=$("res").insertRow();for(const v of c)tr.insertCell().textContent=v};
-  ajoute(["N°","Proxy","IP de sortie","Score","Résidentiel","Pays","Résultat"]);
-  const ok=[];let suivant=0,fini=0,stop="",doute=0,erreurs=0;
+  const rapports=[],cases=[];let suivant=0,fini=0,stop="";
+  lignes.forEach((l,i)=>{const tr=$("res").insertRow();cases[i]=[0,1,2].map(()=>tr.insertCell());cases[i][0].textContent=(i+1)+". "+l.split(":").slice(0,2).join(":")});
   const travail=async()=>{
     while(suivant<lignes.length&&!stop){
-      const i=suivant++,nom=lignes[i].split(":").slice(0,2).join(":");
-      const r=await post("/check",{...cfg,ligne:lignes[i]});
-      if(r.erreur){erreurs++;ajoute([i+1,nom,"","","","",r.erreur]);if(/Scamalytics HTTP 401|credits/.test(r.erreur))stop=r.erreur}
-      else{const v=juger(r,g);if(v==="gardé")ok.push(i);if(v==="à vérifier")doute++;ajoute([i+1,nom,r.ip,r.score,oui(r.residentiel),r.pays||"?",v])}
-      gardes=[...ok].sort((a,b)=>a-b).map(n=>lignes[n]);
-      $("etat").textContent=`${++fini} sur ${lignes.length} testés, ${ok.length} gardés…`;
+      const i=suivant++,r=await post("/check",{...cfg,ligne:lignes[i]});
+      if(r.erreur){cases[i][1].textContent="erreur";cases[i][2].textContent=r.erreur;if(/Scamalytics HTTP 401|credits/.test(r.erreur))stop=r.erreur}
+      else{rapports.push({n:i+1,...r});cases[i][1].textContent="testé";cases[i][2].textContent=Object.entries(r).map(([k,v])=>k+" : "+(v??"inconnu")).join(", ")}
+      $("etat").textContent=`${++fini} sur ${lignes.length} testés…`;
     }
   };
   await Promise.all([1,2,3,4,5].map(travail));
-  $("etat").textContent=`${stop?"Arrêté : "+stop:"Terminé"}. ${gardes.length} gardé(s), ${doute} à vérifier, ${erreurs} erreur(s).`;$("go").disabled=false;
+  rapports.sort((a,b)=>a.n-b.n);
+  let ok=rapports.map(r=>r.n),doute=0,panne=stop;
+  if(prompt){
+    ok=[];
+    for(let d=0;d<rapports.length;d+=50){
+      $("etat").textContent=`L'IA lit les rapports ${d+1} à ${Math.min(d+50,rapports.length)}…`;
+      const paquet=rapports.slice(d,d+50),t=await post("/trier",{prompt,rows:paquet});
+      if(t.erreur)panne=t.erreur;else $("recu").textContent+=t.recu+"\\n\\n";
+      for(const r of paquet){
+        const a=t.avis?.find(x=>x.n===r.n),v=a?.ok===true?"gardé":a?.ok===false?"retiré":"à vérifier";
+        if(v==="gardé")ok.push(r.n);if(v==="à vérifier")doute++;
+        cases[r.n-1][1].textContent=v;
+        cases[r.n-1][2].textContent=(a?.raison||"pas d'avis de l'IA")+" | "+cases[r.n-1][2].textContent;
+      }
+    }
+  }
+  gardes=ok.map(n=>lignes[n-1]);
+  $("etat").textContent=`${panne?"Problème : "+panne+". ":""}${gardes.length} gardé(s), ${doute} à vérifier.`;$("go").disabled=false;
 };
 $("copie").onclick=()=>navigator.clipboard.writeText(gardes.join("\\n")).then(()=>$("etat").textContent=`${gardes.length} proxy(s) copié(s).`);
 </script></html>"""
@@ -209,7 +206,7 @@ class App(BaseHTTPRequestHandler):
             return self.envoyer("{}", "application/json", 403)
         try:
             cfg = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-            rep = regles(cfg) if self.path == "/regles" else verifier(cfg)
+            rep = trier(cfg) if self.path == "/trier" else verifier(cfg)
         except Exception as e:
             rep = {"erreur": str(e)}
         self.envoyer(json.dumps(rep), "application/json")
