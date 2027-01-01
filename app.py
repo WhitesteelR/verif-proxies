@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Diagnostic réseau de proxies et intégration Scamalytics IP Fraud Risk API v3."""
 import base64
-import csv
 import hmac
-import io
 import ipaddress
 import json
 import os
@@ -257,36 +255,6 @@ def get_exit_ip(host, port, username, password, protocol):
     return parsed_ip, round((time.perf_counter() - started) * 1000, 1)
 
 
-def api_json(url):
-    request = urllib.request.Request(
-        url,
-        headers={"Accept": "application/json", "User-Agent": "proxy-network-diagnostics/2.1"},
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            payload = response.read(2_000_000)
-    except urllib.error.HTTPError as exc:
-        body = exc.read(4000).decode("utf-8", "replace")
-        try:
-            parsed = json.loads(body)
-            scam = parsed.get("scamalytics") or {}
-            message = scam.get("error") or parsed.get("error") or body
-        except (ValueError, AttributeError):
-            message = body or exc.reason
-        raise UpstreamError(f"Scamalytics HTTP {exc.code}: {str(message)[:500]}") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise UpstreamError(f"Connexion Scamalytics impossible : {exc}") from exc
-
-    try:
-        parsed = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as exc:
-        raise UpstreamError("Scamalytics a renvoyé une réponse JSON invalide") from exc
-    if not isinstance(parsed, dict):
-        raise UpstreamError("La réponse Scamalytics n'est pas un objet JSON")
-    return parsed
-
-
-
 def api_raw_response(url):
     """Return the Scamalytics HTTP status and original response body without interpreting it."""
     request = urllib.request.Request(
@@ -361,17 +329,6 @@ def diagnose(config, api_credentials=None):
     }
 
 
-def export_csv(rows):
-    stream = io.StringIO(newline="")
-    fields = sorted({key for row in rows for key in row})
-    writer = csv.DictWriter(stream, fieldnames=fields, extrasaction="ignore")
-    writer.writeheader()
-    for row in rows:
-        writer.writerow({
-            key: json.dumps(value, ensure_ascii=False) if isinstance(value, (list, dict)) else value
-            for key, value in row.items()
-        })
-    return stream.getvalue()
 
 
 PAGE = r"""<!doctype html>
