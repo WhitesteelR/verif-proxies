@@ -17,7 +17,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = os.getenv("HOST", "0.0.0.0")
-PORT = int(os.getenv("PORT", "8765"))
+PORT = int(os.getenv("PORT", "10000"))
 APP_PASSWORD = os.getenv("APP_PASSWORD", "")
 SCAMALYTICS_USERNAME = os.getenv("SCAMALYTICS_USERNAME", "").strip()
 SCAMALYTICS_API_KEY = os.getenv("SCAMALYTICS_API_KEY", "").strip()
@@ -747,5 +747,5 @@ if __name__ == "__main__":
         raise SystemExit("APP_PASSWORD est obligatoire lorsque le serveur écoute sur une interface publique.")
     if not 1 <= PORT <= 65535:
         raise SystemExit("PORT doit être compris entre 1 et 65535.")
-    print(f"Diagnostic proxies démarré sur {HOST}:{PORT}")
+    print(f"Diagnostic proxies démarré sur {HOST}:{PORT}", flush=True)
     ThreadingHTTPServer((HOST, PORT), Handler).serve_forever()
