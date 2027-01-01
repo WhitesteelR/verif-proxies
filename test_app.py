@@ -234,7 +234,7 @@ class HTTPHandlerTests(unittest.TestCase):
                 with post("/check", {"line": "user:pass@proxy.example:8080"}, cookie_value) as response:
                     self.assertEqual(
                         json.loads(response.read()),
-                        {"report": {"scamalytics_raw_body": '{"status":"ok}'}},
+                        {"report": {"scamalytics_raw_body": '{"status":"ok"}'}},
                     )
 
                 credentials = mock_diagnose.call_args.kwargs["api_credentials"]
