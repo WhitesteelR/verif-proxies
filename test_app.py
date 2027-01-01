@@ -147,6 +147,10 @@ class ProxyParserTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app.parse_proxy("user:secret@proxy.example.com:99999")
 
+    def test_rejects_https_proxy_scheme(self):
+        with self.assertRaisesRegex(ValueError, "HTTPS/TLS"):
+            app.parse_proxy("https://user:secret@proxy.example.com:8080")
+
 
 class ScamalyticsMappingTests(unittest.TestCase):
     def test_documented_essential_response_fields(self):
@@ -194,6 +198,14 @@ class ScamalyticsMappingTests(unittest.TestCase):
                 "8.8.8.8", {"scamalytics": {"status": "error", "error": "bad key"}}
             )
 
+    def test_response_for_different_ip_is_rejected(self):
+        with self.assertRaisesRegex(app.UpstreamError, "IP différente"):
+            app.normalize_scamalytics_response("8.8.8.8", essential_response())
+
+    def test_api_key_is_not_in_page_source(self):
+        self.assertNotIn('id="apikey"', app.PAGE)
+        self.assertNotIn("scamalytics_key", app.PAGE)
+
 
 class DiagnosticFlowTests(unittest.TestCase):
     @patch("app.SCAMALYTICS_USERNAME", "test-user")
@@ -224,6 +236,9 @@ class DiagnosticFlowTests(unittest.TestCase):
 
 
 class ExportTests(unittest.TestCase):
+    def test_chunked_http_body_is_decoded(self):
+        self.assertEqual(app.decode_chunked(b"3\\r\\nabc\\r\\n2\\r\\nde\\r\\n0\\r\\n\\r\\n"), b"abcde")
+
     def test_csv_quotes_nested_objects(self):
         csv_text = app.export_csv([{"ip": "198.51.100.1", "sources": {"x": "y"}}])
         rows = list(csv.DictReader(io.StringIO(csv_text)))
