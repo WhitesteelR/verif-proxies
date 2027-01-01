@@ -122,8 +122,6 @@ class RawScamalyticsTests(unittest.TestCase):
 
     @patch("app.api_raw_response")
     @patch("app.get_exit_ip")
-    @patch("app.api_raw_response")
-    @patch("app.get_exit_ip")
     def test_404_retries_other_official_node_and_preserves_raw_body(self, mock_exit, mock_api):
         mock_exit.return_value = ("198.51.100.10", 43.2)
         mock_api.side_effect = [
@@ -150,6 +148,8 @@ class RawScamalyticsTests(unittest.TestCase):
         ])
         self.assertEqual(result["scamalytics_raw_body"], '{"scamalytics":{"status":"ok"}}')
 
+    @patch("app.api_raw_response")
+    @patch("app.get_exit_ip")
     def test_live_mode_does_not_add_test_parameter(self, mock_exit, mock_api):
         mock_exit.return_value = ("198.51.100.10", 43.2)
         mock_api.return_value = {
