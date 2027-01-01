@@ -229,6 +229,14 @@ class ScamalyticsMappingTests(unittest.TestCase):
         self.assertIn("Infrastructure Google/Google Cloud", assessment["network_signals"])
         self.assertEqual(assessment["diagnostic"], "Indicateurs réseau détectés")
 
+    def test_medium_isp_risk_is_reported_for_review(self):
+        result = app.normalize_scamalytics_response("35.206.88.200", essential_response())
+        result["isp_risk"] = "medium"
+        result["isp_score"] = 42
+        assessment = app.assess_report(result)
+        self.assertIn("Risque ISP moyen (42)", assessment["risk_signals"])
+        self.assertEqual(assessment["diagnostic"], "À examiner")
+
     def test_partial_classification_is_not_reported_as_clean(self):
         source = essential_response()
         scam_proxy = source["scamalytics"]["scamalytics_proxy"]
