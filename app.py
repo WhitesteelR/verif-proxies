@@ -12,14 +12,24 @@ def parse_proxy(line, default_port=""):
     line = re.sub(r"^(https?|socks5h?)://", "", line.strip(), flags=re.I)
     if "@" in line:
         left, right = line.rsplit("@", 1)
-        if ":" not in left: raise ValueError("Format attendu : user:password@host:port")
-        user, password = left.split(":", 1)
-        host, sep, port = right.rpartition(":")
-        if not sep: host, port = right, default_port
+        # Formats acceptés : user:password@host:port et host:port@user:password
+        l_host, l_sep, l_port = left.rpartition(":")
+        r_host, r_sep, r_port = right.rpartition(":")
+        if l_sep and l_port.isdigit() and r_sep:
+            host, port = l_host, int(l_port)
+            user, password = right.split(":", 1)
+        elif l_sep and r_sep and r_port.isdigit():
+            user, password = left.split(":", 1)
+            host, port = r_host, int(r_port)
+        else:
+            raise ValueError("Format attendu : user:password@host:port ou host:port@user:password")
     else:
         parts = line.split(":", 3)
-        if len(parts) != 4: raise ValueError("Format attendu : user:password@host:port ou host:port:user:password")
+        if len(parts) != 4:
+            raise ValueError("Format attendu : user:password@host:port ou host:port:user:password")
         host, port, user, password = parts
+    if not port and default_port:
+        port = default_port
     if not host or not user or not password or not str(port).isdigit() or not 1 <= int(port) <= 65535:
         raise ValueError("Hôte, identifiants ou port invalide. Indique le port exact du fournisseur.")
     return host, int(port), user, password
