@@ -84,29 +84,118 @@ def api_json(url):
         raise OSError(f"Scamalytics HTTP {e.code}: {e.read(500).decode('utf8','replace')}") from e
 
 def check_scam(ip, username, key, node, test):
-    if node not in ("api11","api12"): raise ValueError("Nœud Scamalytics invalide")
-    q={"key":key,"ip":ip}
-    if test: q["test"]="1"
-    url=f"https://{node}.scamalytics.com/v3/{urllib.parse.quote(username,safe='')}?{urllib.parse.urlencode(q)}"
-    data=api_json(url); scam=data.get("scamalytics") or {}
-    if scam.get("status")!="ok": raise OSError(scam.get("error","Réponse Scamalytics invalide"))
-    ext=data.get("external_datasources") or {}; proxy=scam.get("scamalytics_proxy") or {}
-    ip2=ext.get("ip2proxy_lite") or {}; mm=ext.get("maxmind_geolite2") or {}
-    fire=ext.get("firehol") or {}; ipsum=ext.get("ipsum") or {}; spam=ext.get("spamhaus_drop") or {}; x4=ext.get("x4bnet") or {}
-    def val(d,k):
-        v=d.get(k) if isinstance(d,dict) else None
-        return None if v in (None,"") or (isinstance(v,str) and v.startswith("PREMIUM FIELD")) else v
-    return {"ip":ip,"score":scam.get("scamalytics_score"),"risque":scam.get("scamalytics_risk"),
-      "isp":val(scam,"scamalytics_isp"),"organisation":val(scam,"scamalytics_org"),
-      "is_datacenter":proxy.get("is_datacenter"),"is_vpn":proxy.get("is_vpn"),"is_resproxy":proxy.get("is_resproxy"),
-      "is_icloud_private_relay":proxy.get("is_apple_icloud_private_relay"),"is_tor":x4.get("is_tor"),
-      "ip2proxy_type":val(ip2,"proxy_type"),"ip2proxy_usage_type":val(ip2,"usage_type"),
-      "blacklisted_external":scam.get("is_blacklisted_external"),"firehol_blacklisted_30d":fire.get("ip_blacklisted_30"),
-      "firehol_blacklisted_1d":fire.get("ip_blacklisted_1day"),"ipsum_blacklist_count":ipsum.get("num_blacklists"),
-      "spamhaus_blacklisted":spam.get("ip_blacklisted"),"spambot":x4.get("is_blacklisted_spambot"),
-      "country":val(mm,"ip_country_name"),"city":val(mm,"ip_city"),"asn":val(mm,"asn"),"as_name":val(mm,"as_name"),
-      "scamalytics_url":scam.get("scamalytics_url"),"credits_remaining":(scam.get("credits") or {}).get("remaining"),
-      "api_mode":scam.get("mode")}
+    if node not in ("api11","api12"):
+        raise ValueError("Nœud Scamalytics invalide")
+    q = {"key": key, "ip": ip}
+    if test:
+        q["test"] = "1"
+    url = f"https://{node}.scamalytics.com/v3/{urllib.parse.quote(username, safe='')}?{urllib.parse.urlencode(q)}"
+    data = api_json(url)
+    scam = data.get("scamalytics") or {}
+    if scam.get("status") != "ok":
+        raise OSError(scam.get("error", "Réponse Scamalytics invalide"))
+
+    ext = data.get("external_datasources") or {}
+    proxy = scam.get("scamalytics_proxy") or {}
+    ip2lite = ext.get("ip2proxy_lite") or {}
+    ip2full = ext.get("ip2proxy") or {}
+    maxmind = ext.get("maxmind_geolite2") or {}
+    ipinfo = ext.get("ipinfo") or {}
+    dbip = ext.get("dbip") or {}
+    firehol = ext.get("firehol") or {}
+    ipsum = ext.get("ipsum") or {}
+    spamhaus = ext.get("spamhaus_drop") or {}
+    x4b = ext.get("x4bnet") or {}
+    google = ext.get("google") or {}
+    aws = ext.get("amazon_aws") or {}
+    apple = ext.get("apple_icloud_private_relay") or {}
+    residential = ext.get("residential_proxy_DBI") or {}
+
+    def val(source, field):
+        value = source.get(field) if isinstance(source, dict) else None
+        if value is None or value == "":
+            return None
+        if isinstance(value, str) and value.startswith("PREMIUM FIELD"):
+            return None
+        return value
+
+    # Keep the complete original response so no API fields are silently discarded.
+    report = {
+        "ip": scam.get("ip", ip),
+        "score": scam.get("scamalytics_score"),
+        "risque": scam.get("scamalytics_risk"),
+        "scamalytics_isp_score": scam.get("scamalytics_isp_score"),
+        "scamalytics_isp_risk": scam.get("scamalytics_isp_risk"),
+        "isp": val(scam, "scamalytics_isp"),
+        "organisation": val(scam, "scamalytics_org"),
+        "is_datacenter": proxy.get("is_datacenter"),
+        "is_vpn": proxy.get("is_vpn"),
+        "is_resproxy": proxy.get("is_resproxy"),
+        "is_icloud_private_relay": proxy.get("is_apple_icloud_private_relay"),
+        "is_amazon_aws": proxy.get("is_amazon_aws"),
+        "is_google": proxy.get("is_google"),
+        "blacklisted_external": scam.get("is_blacklisted_external"),
+        "ip2proxy_lite_type": val(ip2lite, "proxy_type"),
+        "ip2proxy_lite_usage_type": val(ip2lite, "usage_type"),
+        "ip2proxy_lite_blacklisted": ip2lite.get("ip_blacklisted"),
+        "ip2proxy_lite_blacklist_type": val(ip2lite, "ip_blacklist_type"),
+        "ip2proxy_lite_provider": val(ip2lite, "ip_provider"),
+        "ip2proxy_lite_last_seen": val(ip2lite, "proxy_last_seen"),
+        "ip2proxy_premium_type": val(ip2full, "proxy_type"),
+        "firehol_blacklisted_30d": firehol.get("ip_blacklisted_30"),
+        "firehol_blacklisted_1d": firehol.get("ip_blacklisted_1day"),
+        "firehol_is_proxy": firehol.get("is_proxy"),
+        "ipsum_blacklisted": ipsum.get("ip_blacklisted"),
+        "ipsum_blacklist_count": ipsum.get("num_blacklists"),
+        "spamhaus_blacklisted": spamhaus.get("ip_blacklisted"),
+        "x4bnet_is_vpn": x4b.get("is_vpn"),
+        "x4bnet_is_datacenter": x4b.get("is_datacenter"),
+        "is_tor": x4b.get("is_tor"),
+        "spambot": x4b.get("is_blacklisted_spambot"),
+        "bot_operamini": x4b.get("is_bot_operamini"),
+        "bot_semrush": x4b.get("is_bot_semrush"),
+        "google_general": google.get("is_google_general"),
+        "googlebot": google.get("is_googlebot"),
+        "google_special_crawler": google.get("is_special_crawler"),
+        "google_user_triggered_fetcher": google.get("is_user_triggered_fetcher"),
+        "google_cloud": google.get("is_google_cloud"),
+        "amazon_aws_data": aws.get("data"),
+        "icloud_private_relay_data": apple.get("data"),
+        "country": (val(maxmind, "ip_country_name") or val(ipinfo, "ip_country_name")
+                    or val(ip2lite, "ip_country_name") or val(dbip, "ip_country_name")),
+        "country_code": (val(maxmind, "ip_country_code") or val(ipinfo, "ip_country_code")
+                         or val(ip2lite, "ip_country_code") or val(dbip, "ip_country_code")),
+        "region": val(maxmind, "ip_state_name") or val(dbip, "ip_state_name"),
+        "district": val(maxmind, "ip_district_name") or val(ip2lite, "ip_district_name") or val(dbip, "ip_district_name"),
+        "city": val(maxmind, "ip_city") or val(ip2lite, "ip_city") or val(dbip, "ip_city"),
+        "postal_code": val(maxmind, "ip_postcode") or val(dbip, "ip_postcode"),
+        "geolocation": val(maxmind, "ip_geolocation") or val(dbip, "ip_geolocation"),
+        "timezone": val(maxmind, "ip_time_zone"),
+        "location_accuracy_km": val(maxmind, "ip_location_accuracy_km"),
+        "asn": val(maxmind, "asn") or val(ipinfo, "asn") or val(ip2lite, "asn"),
+        "as_name": val(maxmind, "as_name") or val(ipinfo, "as_name") or val(ip2lite, "as_name"),
+        "ip_range_from": val(ipinfo, "ip_range_from"),
+        "ip_range_to": val(ipinfo, "ip_range_to"),
+        "connection_type": val(dbip, "connection_type"),
+        "dbip_isp": val(dbip, "isp_name"),
+        "dbip_org": val(dbip, "org_name"),
+        "dbip_history_monthly": dbip.get("history_monthly"),
+        "residential_proxy_is_resproxy": residential.get("is_resproxy"),
+        "residential_proxy_score": val(residential, "score"),
+        "residential_proxy_type": val(residential, "proxy_type"),
+        "residential_proxy_is_datacenter": residential.get("is_datacenter"),
+        "residential_proxy_provider": val(residential, "last_proxy_provider"),
+        "residential_proxy_first_seen": val(residential, "first_seen_at"),
+        "residential_proxy_last_seen": val(residential, "last_seen_at"),
+        "residential_proxy_days_seen": val(residential, "num_days_seen"),
+        "scamalytics_url": scam.get("scamalytics_url"),
+        "credits": scam.get("credits"),
+        "credits_remaining": (scam.get("credits") or {}).get("remaining"),
+        "api_mode": scam.get("mode"),
+        "api_exec": scam.get("exec"),
+        "scamalytics_raw_response": data,
+    }
+    return report
 
 def diagnose(c):
     host,port,user,pw=parse_proxy(c.get("line",""),c.get("default_port",""))
