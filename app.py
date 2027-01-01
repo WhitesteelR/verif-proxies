@@ -211,8 +211,28 @@ def diagnose(c):
     score=report.get("score"); signals=[]
     if isinstance(score,(int,float)) and score>=60: signals.append("Score de risque élevé ou très élevé")
     elif isinstance(score,(int,float)) and score>=20: signals.append("Score de risque moyen")
-    for field,label in (("is_datacenter","Datacenter"),("is_vpn","VPN"),("is_tor","Tor"),("blacklisted_external","Liste noire externe"),("spambot","Spambot"),("spamhaus_blacklisted","Spamhaus")):
-        if report.get(field) is True: signals.append(label+" signalé")
+    for field,label in (
+        ("is_datacenter","Datacenter Scamalytics"),
+        ("is_vpn","VPN Scamalytics"),
+        ("is_tor","Tor x4bnet"),
+        ("blacklisted_external","Liste noire externe Scamalytics"),
+        ("spambot","Spambot x4bnet"),
+        ("spamhaus_blacklisted","Spamhaus DROP"),
+        ("ip2proxy_lite_blacklisted","Liste noire IP2Proxy Lite"),
+        ("ipsum_blacklisted","Liste noire IPsum"),
+        ("firehol_blacklisted_30d","Liste noire FireHOL (30 jours)"),
+        ("firehol_blacklisted_1d","Liste noire FireHOL (1 jour)"),
+        ("firehol_is_proxy","Proxy référencé par FireHOL"),
+        ("is_amazon_aws","Infrastructure Amazon AWS"),
+        ("google_cloud","Infrastructure Google Cloud"),
+        ("is_icloud_private_relay","Apple iCloud Private Relay"),
+    ):
+        if report.get(field) is True:
+            signals.append(label+" signalé")
+    if report.get("ip2proxy_lite_type") == "PUB":
+        signals.append("Proxy public répertorié par IP2Proxy Lite")
+    if report.get("ip2proxy_premium_type") not in (None, "", "0", 0):
+        signals.append("Type proxy répertorié par IP2Proxy Premium")
     if len(ips)>1: signals.append("IP de sortie variable pendant les tests")
     report.update({"proxy_endpoint":f"{host}:{port}","protocol":protocol,"connection_attempts":len(tries),
       "connection_success_rate":len(tries)/3,"latency_avg_ms":round(sum(x[1] for x in tries)/len(tries),1),
