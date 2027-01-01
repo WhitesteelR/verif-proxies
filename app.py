@@ -706,12 +706,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         # Render health checks do not send Basic Auth credentials.
         # Keep this minimal liveness endpoint public so deploys can pass health checks.
-        if self.path == "/health":
+        request_path = urllib.parse.urlsplit(self.path).path
+        normalized_path = request_path.rstrip("/") or "/"
+        if normalized_path == "/health":
             return self.send_body({"status": "ok"})
         if not self.authorized():
             return
-        if self.path != "/":
-            return self.send_body({"error": "Not found"}, status=404)
+        if normalized_path == "/favicon.ico":
+            self.send_response(204)
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.end_headers()
+            return
+        # The app is a single-page interface. Serve it for the homepage and
+        # common browser entry paths (including trailing slashes/query strings)
+        # instead of returning a JSON 404 to a browser navigation.
         self.send_body(PAGE, "text/html; charset=utf-8")
 
     def do_POST(self):
